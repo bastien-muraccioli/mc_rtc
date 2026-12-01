@@ -1,6 +1,22 @@
 # Changelog
 
-## [Unreleased]
+## Unreleased
+
+## [2.17.1]
+
+- ci: fix triggering debian packaging
+
+## [2.17.0]
+
+### What's Changed
+
+- #573: Per-robot controller/observer configuration defined in a robot module can now be installed into the robot module's install prefix (instead of mc_rtc's).
+  - **Update:** robot modules should be updated the newly introduced `mc_rtc_install_robot_configurations` to install these configurations (optional for `mc-rtc-superbuild`, required for `nix`).
+
+* feat: adapt loading robot modules with multiple visual links per 1 collision body (#587) @Noceo200, @arntanguy, @y-hadj, [@mergify[bot]](https://github.com/apps/mergify), [@pre-commit-ci[bot]](https://github.com/apps/pre-commit-ci)
+* Feat/tutorial new driver (#603) @khangtpham25, @arntanguy, [@pre-commit-ci[bot]](https://github.com/apps/pre-commit-ci)
+* fix(qhull): mc_rbdyn now needs explicit qhull linking (#601) @arntanguy, [@pre-commit-ci[bot]](https://github.com/apps/pre-commit-ci)
+* fix(mc_rbdyn): apply the mesh scale to generated convex hulls (#595) @Dhanushvarma, @arntanguy
 
 ### Fixed
 
@@ -8,7 +24,23 @@
 
 ## [2.16.0] - 2026-10-19
 
-## [2.15.2] - 2026-07-15
+### What's Changed
+
+- Fix the ROSPlugin destructor causing a segfault by @ArnaudDmt in https://github.com/jrl-umi3218/mc_rtc/pull/575
+- Correctly apply collision transforms in case of multiple convexes by @Hugo-L3174 in https://github.com/jrl-umi3218/mc_rtc/pull/550
+- feat(observer): sync jointTorque into realRobot in EncoderObserver by @bastien-muraccioli in https://github.com/jrl-umi3218/mc_rtc/pull/584
+- fix: update tutorial website to match latest code by @khangtpham25 in https://github.com/jrl-umi3218/mc_rtc/pull/588
+- python: drop python2/user/system install, use venv by @arntanguy in https://github.com/jrl-umi3218/mc_rtc/pull/562
+- fix(mc_solver): match with Tasks removal of boost::timer by @khangtpham25 in https://github.com/jrl-umi3218/mc_rtc/pull/598
+
+### New Contributors
+
+- @ArnaudDmt made their first contribution in https://github.com/jrl-umi3218/mc_rtc/pull/575
+- @bastien-muraccioli made their first contribution in https://github.com/jrl-umi3218/mc_rtc/pull/584
+
+**Full Changelog**: https://github.com/jrl-umi3218/mc_rtc/compare/v2.15.2...v2.16.0
+
+### [2.15.2] - 2026-07-15
 
 ### Debian Packaging
 
@@ -1053,4 +1085,3 @@ Initial release
 [2.9.3]: https://github.com/jrl-umi3218/mc_rtc/releases/tag/v2.9.3
 [stabilizer documentation]: https://jrl-umi3218.github.io/mc_rtc/tutorials/recipes/lipm-stabilizer.html
 [tvm]: https://github.com/jrl-umi3218/tvm
-[unreleased]: https://github.com/jrl-umi3218/mc_rtc/compare/v2.14.0...HEAD

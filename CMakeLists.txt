@@ -12,7 +12,7 @@ endif()
 
 set(PROJECT_NAME mc_rtc)
 set(PROJECT_DESCRIPTION mc_rtc)
-set(PROJECT_VERSION 2.16.0)
+set(PROJECT_VERSION 2.17.1)
 set(PROJECT_URL https://github.com/jrl-umi3218/mc_rtc)
 set(PROJECT_DEBUG_POSTFIX "_d")
 set(PROJECT_USE_KEYWORD_LINK_LIBRARIES TRUE)
@@ -69,6 +69,7 @@ set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 project(
   ${PROJECT_NAME}
   LANGUAGES C CXX
+  HOMEPAGE_URL "https://github.com/jrl-umi3218/mc_rtc"
   VERSION ${PROJECT_VERSION}
 )
 set(MC_RTC_SOURCE_DIR "${PROJECT_SOURCE_DIR}")
@@ -187,7 +188,7 @@ endif()
 add_project_dependency(eigen-quadprog REQUIRED)
 add_project_dependency(state-observation REQUIRED)
 add_project_dependency(ndcurves REQUIRED)
-add_project_dependency(mesh_sampling REQUIRED)
+find_package(mesh_sampling REQUIRED)
 # NOTE: linking against mesh_sampling privately links agaist Qhull::qhullcpp and Qhull::qhull_r re-entrant dynamic libraries
 # we should probably use the same qhull libraries in mc_rtc private targets (e.g mc_rbdyn/surface_hull)
 find_package(Qhull REQUIRED)

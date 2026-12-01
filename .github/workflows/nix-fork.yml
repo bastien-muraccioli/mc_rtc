@@ -13,11 +13,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download nix-closure artifact from PR build run
-        uses: dawidd6/action-download-artifact@v6
+        uses: dawidd6/action-download-artifact@v28
         id: download
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          workflow: nix.yml   # <-- CHANGE THIS to the exact filename of your main build workflow
+          workflow: nix-build.yml
           pr: ${{ github.event.pull_request.number }}
           name: nix-closure
           path: ./artifact-dir
@@ -50,7 +50,7 @@ jobs:
             "https://api.github.com/repos/${{ github.repository }}/issues/${PR_NUMBER}/comments"
 
       - name: Install Nix
-        uses: cachix/install-nix-action@v31
+        uses: cachix/install-nix-action@v32
         if: steps.artifact_check.outputs.exists == 'true'
 
       - name: Setup Cachix
