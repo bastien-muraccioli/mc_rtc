@@ -26,6 +26,9 @@ TorqueFunction::TorqueFunction(const mc_rbdyn::Robot & robot, bool compensateExt
   addInputDependency<TorqueFunction>(Update::B, tvm_robot, Robot::Output::ExternalForces);
   addVariable(tvm::dot(tvm_robot.q(), 2), true);
   addVariable(tvm_robot.tau(), true); // x
+  // The function does not depend on qddot: its jacobian block is allocated uninitialized by TVM, set it to zero
+  jacobian_[tvm::dot(tvm_robot.q(), 2).get()].setZero();
+  jacobian_[tvm::dot(tvm_robot.q(), 2).get()].properties(tvm::internal::MatrixProperties::ZERO);
   jacobian_[tvm_robot.tau().get()] = Eigen::MatrixXd::Identity(robot_.mb().nrDof(), robot_.mb().nrDof());
   jacobian_[tvm_robot.tau().get()].properties(tvm::internal::MatrixProperties::IDENTITY); // A
   reset();

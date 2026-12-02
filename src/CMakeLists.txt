@@ -319,6 +319,7 @@ set(mc_tvm_HDR
     ${mc_tvm_HDR_DIR}/TorqueFunction.h
     ${mc_tvm_HDR_DIR}/ForceFunction.h
     ${mc_tvm_HDR_DIR}/WrenchFunction.h
+    ${mc_tvm_HDR_DIR}/StaticWrenchFunction.h
     ${mc_tvm_HDR_DIR}/DerivativeFunction.h
     ${mc_tvm_HDR_DIR}/TorqueOverloadFunction.h
 )
@@ -348,6 +349,7 @@ set(mc_tvm_SRC
     mc_tvm/TorqueFunction.cpp
     mc_tvm/ForceFunction.cpp
     mc_tvm/WrenchFunction.cpp
+    mc_tvm/StaticWrenchFunction.cpp
     mc_tvm/DerivativeFunction.cpp
     mc_tvm/TorqueOverloadFunction.cpp
 )
@@ -550,11 +552,9 @@ set(mc_tasks_SRC
     mc_tasks/TorqueTask.cpp
     mc_tasks/ForceTask.cpp
     mc_tasks/WrenchTask.cpp
+    mc_tasks/StaticWrenchTask.cpp
     mc_tasks/TorqueJointTask.cpp
-    mc_tasks/TorqueCartesianTask.cpp
-    mc_tasks/TorqueCartesianTask_test.cpp
-    mc_tasks/TorquePDCartesianTask.cpp
-    mc_tasks/TorquePDRelativeCartesianTask.cpp
+    mc_tasks/CartesianImpedanceTask.cpp
     mc_tasks/OperationalSpaceTask.cpp
 )
 
@@ -599,13 +599,11 @@ set(mc_tasks_HDR
     ../include/mc_tasks/TorqueTask.h
     ../include/mc_tasks/ForceTask.h
     ../include/mc_tasks/WrenchTask.h
+    ../include/mc_tasks/StaticWrenchTask.h
     ../include/mc_tasks/CompliantEndEffectorTask.h
     ../include/mc_tasks/CompliantPostureTask.h
     ../include/mc_tasks/TorqueJointTask.h
-    ../include/mc_tasks/TorqueCartesianTask.h
-    ../include/mc_tasks/TorqueCartesianTask_test.h
-    ../include/mc_tasks/TorquePDCartesianTask.h
-    ../include/mc_tasks/TorquePDRelativeCartesianTask.h
+    ../include/mc_tasks/CartesianImpedanceTask.h
     ../include/mc_tasks/OperationalSpaceTask.h
 )
 
