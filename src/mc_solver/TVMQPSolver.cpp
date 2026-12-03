@@ -573,6 +573,12 @@ auto TVMQPSolver::addVirtualContactImpl(const mc_rbdyn::Contact & contact) -> st
       if(auto contactConstraint = dynamic_cast<mc_solver::ContactConstraint *>(constraint))
       {
         auto contactType = contactConstraint->contactType();
+        // Hard constraint, or a task solved with the other tasks when the contact constraint has a weight
+        tvm::requirements::SolvingRequirements reqs =
+            contactConstraint->soft()
+                ? tvm::requirements::SolvingRequirements{tvm::requirements::PriorityLevel(1),
+                                                         tvm::requirements::Weight(contactConstraint->weight())}
+                : tvm::requirements::SolvingRequirements{tvm::requirements::PriorityLevel(0)};
 
         // Add geometric constraint according to the type of the solver contact constraint
         switch(contactType)
@@ -582,23 +588,21 @@ auto TVMQPSolver::addVirtualContactImpl(const mc_rbdyn::Contact & contact) -> st
             // Acceleration constraint: the second order dynamics of the contact function, ie the relative acceleration
             // between the frames tracks a reference of zero
             // XXX A non zero reference could be tracked using the tvm::task_dynamics::ReferenceAcceleration for example
-            data.contactConstraint_ =
-                problem_.add(contact_fn == 0., tvm::task_dynamics::PD(0., 0.), {tvm::requirements::PriorityLevel(0)});
+            data.contactConstraint_ = problem_.add(contact_fn == 0., tvm::task_dynamics::PD(0., 0.), reqs);
             break;
           }
           case ContactConstraint::ContactType::Velocity:
           {
             // Velocity constraint: the dynamics of the contact function track only the velocity error
-            data.contactConstraint_ = problem_.add(contact_fn == 0., tvm::task_dynamics::PD(0., 1.0 / dt()),
-                                                   {tvm::requirements::PriorityLevel(0)});
+            data.contactConstraint_ = problem_.add(contact_fn == 0., tvm::task_dynamics::PD(0., 1.0 / dt()), reqs);
             break;
           }
           case ContactConstraint::ContactType::Position:
           {
             // Position constraint: regular contact function and position error tracking with PD dynamics
             // Using a PD dynamics with these gains basically equates to a one-step to convergence
-            data.contactConstraint_ = problem_.add(contact_fn == 0., tvm::task_dynamics::PD(1.0 / dt(), 1.0 / dt()),
-                                                   {tvm::requirements::PriorityLevel(0)});
+            data.contactConstraint_ =
+                problem_.add(contact_fn == 0., tvm::task_dynamics::PD(1.0 / dt(), 1.0 / dt()), reqs);
             break;
           }
 

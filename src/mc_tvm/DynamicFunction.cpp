@@ -14,10 +14,13 @@ namespace mc_tvm
 
 DynamicFunction::DynamicFunction(const mc_rbdyn::Robot & robot, bool compensateExternalForces, bool real)
 : tvm::function::abstract::LinearFunction(robot.mb().nrDof()), robot_(robot),
-  compensateExternalForces_(compensateExternalForces), real_(real), contactTorque_(robot.mb().nrDof())
+  compensateExternalForces_(compensateExternalForces), real_(real), contactTorque_(robot.mb().nrDof()),
+  contactOffsetTorque_(Eigen::VectorXd::Zero(robot.mb().nrDof()))
 {
   registerUpdates(Update::B, &DynamicFunction::updateb);
   registerUpdates(Update::Jacobian, &DynamicFunction::updateJacobian);
+  // b uses the contact offset torque computed with the contact Jacobians
+  addInternalDependency<DynamicFunction>(Update::B, Update::Jacobian);
   addOutputDependency<DynamicFunction>(Output::B, Update::B);
   addOutputDependency<DynamicFunction>(Output::Jacobian, Update::Jacobian);
   auto & tvm_robot = robot.tvmRobot();
@@ -52,7 +55,8 @@ DynamicFunction::ForceContact::ForceContact(const mc_rbdyn::RobotFrame & frame,
                                             std::vector<sva::PTransformd> points,
                                             double dir)
 : frame_(frame), points_(std::move(points)), dir_(dir), jac_(frame.tvm_frame().rbdJacobian()),
-  blocks_(jac_.compactPath(frame.robot().mb())), force_jac_(6, jac_.dof()), full_jac_(6, frame.robot().mb().nrDof())
+  blocks_(jac_.compactPath(frame.robot().mb())), force_jac_(6, jac_.dof()), full_jac_(6, frame.robot().mb().nrDof()),
+  body_full_jac_(6, frame.robot().mb().nrDof())
 {
   for(size_t i = 0; i < points_.size(); ++i) { forces_.add(tvm::Space(3).createVariable("force" + std::to_string(i))); }
   forces_.setZero();
@@ -71,6 +75,15 @@ void DynamicFunction::ForceContact::updateJacobians(DynamicFunction & parent)
     jac_.addFullJacobian(blocks_, force_jac_, full_jac_);
     parent.jacobian_[force.get()].noalias() = -dir_ * full_jac_.block(3, 0, 3, robot.mb().nrDof()).transpose();
     parent.contactTorque_.noalias() -= parent.jacobian_[force.get()] * force->value();
+  }
+  if(offset_.vector().squaredNorm() > 0)
+  {
+    // Offset wrench in the parent body frame at its origin, applied through the body Jacobian (same sign as the
+    // force variables: their Jacobian is -dir J^T)
+    const sva::ForceVecd offsetBody = frame_->X_b_f().transMul(offset_);
+    body_full_jac_.setZero();
+    jac_.addFullJacobian(blocks_, bodyJac, body_full_jac_);
+    parent.contactOffsetTorque_.noalias() += dir_ * body_full_jac_.transpose() * offsetBody.vector();
   }
 }
 
@@ -99,6 +112,21 @@ const tvm::VariableVector & DynamicFunction::addContact(const mc_rbdyn::RobotFra
   for(const auto & var : fc.forces_) { addVariable(var, true); }
   addInputDependency<DynamicFunction>(Update::Jacobian, frame.tvm_frame(), mc_tvm::RobotFrame::Output::Jacobian);
   return fc.forces_;
+}
+
+bool DynamicFunction::contactForceOffset(const mc_rbdyn::RobotFrame & frame, const sva::ForceVecd & offset)
+{
+  auto it = findContact(frame);
+  if(it == contacts_.end()) { return false; }
+  it->offset_ = offset;
+  return true;
+}
+
+sva::ForceVecd DynamicFunction::contactForceOffset(const mc_rbdyn::RobotFrame & frame) const
+{
+  auto it = findContact(frame);
+  if(it == contacts_.end()) { return sva::ForceVecd::Zero(); }
+  return it->offset_;
 }
 
 void DynamicFunction::removeContact(const mc_rbdyn::RobotFrame & frame)
@@ -134,6 +162,8 @@ void DynamicFunction::updateb()
       b_ -= robot_.tvmRobot().tauExternal();
     }
   }
+  // H qdd + C - tau_ext - sum J^T (F - F_offset) = tau
+  b_ += contactOffsetTorque_;
 }
 
 void DynamicFunction::updateJacobian()
@@ -141,11 +171,17 @@ void DynamicFunction::updateJacobian()
   const auto & robot = robot_.tvmRobot();
   splitJacobian(real_ ? robot.realH() : robot.H(), robot.alphaD());
   contactTorque_.setZero();
+  contactOffsetTorque_.setZero();
   // Contact Jacobians always come from the control robot's kinematics, regardless of real_
   for(auto & c : contacts_) { c.updateJacobians(*this); }
 }
 
 auto DynamicFunction::findContact(const mc_rbdyn::RobotFrame & frame) const -> std::vector<ForceContact>::const_iterator
+{
+  return std::find_if(contacts_.begin(), contacts_.end(), [&](const auto & c) { return c.frame_.get() == &frame; });
+}
+
+auto DynamicFunction::findContact(const mc_rbdyn::RobotFrame & frame) -> std::vector<ForceContact>::iterator
 {
   return std::find_if(contacts_.begin(), contacts_.end(), [&](const auto & c) { return c.frame_.get() == &frame; });
 }
