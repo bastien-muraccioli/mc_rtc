@@ -11,6 +11,7 @@
 #include <mc_rbdyn/Robot.h>
 #include <mc_rbdyn/RobotFrame.h>
 #include <mc_rbdyn/hat.h>
+#include <mc_rtc/logging.h>
 #include <SpaceVecAlg/EigenTypedef.h>
 
 #include <Eigen/Cholesky>
@@ -34,7 +35,8 @@ WrenchFunction::WrenchFunction(const mc_rbdyn::RobotFrame & frame)
   auto & tvm_robot = robot.tvmRobot();
 
   addInputDependency<WrenchFunction>(Update::Jacobian, tvm_robot, Robot::Output::H);
-  addInternalDependency<WrenchFunction>(Update::Jacobian, Update::B);
+  // B uses the Jacobian of the same update when the objective is a joint torque
+  addInternalDependency<WrenchFunction>(Update::B, Update::Jacobian);
   addInputDependency<WrenchFunction>(Update::Jacobian, tvm_frame_, mc_tvm::RobotFrame::Output::Jacobian);
   addInputDependency<WrenchFunction>(Update::B, tvm_frame_, mc_tvm::RobotFrame::Output::NormalAcceleration);
   addInputDependency<WrenchFunction>(Update::B, tvm_robot, Robot::Output::C);
@@ -53,6 +55,18 @@ WrenchFunction::WrenchFunction(const mc_rbdyn::RobotFrame & frame)
 void WrenchFunction::reset()
 {
   wrench_ = currentWrench();
+  hasTorqueTarget_ = false;
+}
+
+void WrenchFunction::targetTorque(const Eigen::VectorXd & tau)
+{
+  if(tau.size() != robot_.mb().nrDof())
+  {
+    mc_rtc::log::error_and_throw("[WrenchFunction] Torque target has size {} but {} (nrDof) is expected", tau.size(),
+                                 robot_.mb().nrDof());
+  }
+  torque_ = tau;
+  hasTorqueTarget_ = true;
 }
 
 sva::ForceVecd WrenchFunction::currentWrench()
@@ -102,6 +116,7 @@ void WrenchFunction::updateJacobian()
 
 void WrenchFunction::updateb() // Ax + b = 0
 {
+  if(hasTorqueTarget_) { wrench_ = sva::ForceVecd(Eigen::Vector6d(dynamicJacMatTranspose_ * torque_)); }
   b_ = -wrench_.vector();
 }
 

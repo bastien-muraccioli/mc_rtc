@@ -62,7 +62,22 @@ public:
   const sva::ForceVecd & targetWrench() const noexcept { return wrench_; }
 
   /** Set the objective (world orientation, origin at the frame) */
-  void targetWrench(const sva::ForceVecd & wrench) noexcept { wrench_ = wrench; }
+  void targetWrench(const sva::ForceVecd & wrench) noexcept
+  {
+    wrench_ = wrench;
+    hasTorqueTarget_ = false;
+  }
+
+  /** Set the objective as a joint torque: the target wrench is \f$J^{+T} \tau\f$, computed at every update with the
+   * same Jacobian as the function (no delay). \p tau is a full dof vector in RBDyn order (floating-base entries
+   * ignored). Cleared by targetWrench(const sva::ForceVecd &) and reset(). */
+  void targetTorque(const Eigen::VectorXd & tau);
+
+  /** True if the objective is a joint torque (see targetTorque) */
+  bool hasTorqueTarget() const noexcept { return hasTorqueTarget_; }
+
+  /** Joint torque objective, meaningful only if hasTorqueTarget() */
+  const Eigen::VectorXd & targetTorque() const noexcept { return torque_; }
 
   /** Damping factor of the pseudo-inverse */
   double damping() const noexcept { return damping_; }
@@ -98,6 +113,10 @@ protected:
 
   /** Target */
   sva::ForceVecd wrench_;
+
+  /** True if the objective is the joint torque torque_ */
+  bool hasTorqueTarget_ = false;
+  Eigen::VectorXd torque_;
 };
 
 } // namespace mc_tvm

@@ -50,6 +50,16 @@ public:
   /*! \brief Set the task's target (world orientation, origin at the frame) */
   void targetWrench(const sva::ForceVecd & worldWrench);
 
+  /*! \brief Set the task's target as a joint torque
+   *
+   * The target wrench is \f$J^{+T} \tau\f$, recomputed at every solver update with the Jacobian used by the task (no
+   * one-step delay as when computing it from staticJacobianTranspose() before the solve). Setting a wrench target or
+   * resetting the task goes back to a wrench target.
+   *
+   * \param tau Full dof vector in RBDyn order (floating-base entries ignored)
+   */
+  void targetTorque(const Eigen::VectorXd & tau);
+
   /*! \brief Static wrench produced by the current joint torques */
   sva::ForceVecd currentWrench();
 

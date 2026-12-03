@@ -9,6 +9,7 @@
 #include <mc_rbdyn/Robot.h>
 #include <mc_rbdyn/RobotFrame.h>
 #include <mc_rbdyn/hat.h>
+#include <mc_rtc/logging.h>
 
 #include <RBDyn/MultiBodyConfig.h>
 
@@ -18,9 +19,9 @@ namespace mc_tvm
 {
 
 StaticWrenchFunction::StaticWrenchFunction(const mc_rbdyn::RobotFrame & frame, double damping)
-: tvm::function::abstract::LinearFunction(6), frame_(frame), robot_(frame.robot()),
-  tvm_robot_(robot_.tvmRobot()), nFb_(tvm_robot_.qFloatingBase()->space().tSize()), damping_(damping),
-  frameJac_(robot_.mb(), frame.body()), shortJacMat_(6, frameJac_.dof()), jacMat_(6, robot_.mb().nrDof()),
+: tvm::function::abstract::LinearFunction(6), frame_(frame), robot_(frame.robot()), tvm_robot_(robot_.tvmRobot()),
+  nFb_(tvm_robot_.qFloatingBase()->space().tSize()), damping_(damping), frameJac_(robot_.mb(), frame.body()),
+  shortJacMat_(6, frameJac_.dof()), jacMat_(6, robot_.mb().nrDof()),
   staticJacMatTranspose_(Eigen::MatrixXd::Zero(6, robot_.mb().nrDof())), wrench_(sva::ForceVecd::Zero())
 {
   registerUpdates(Update::B, &StaticWrenchFunction::updateb);
@@ -29,6 +30,8 @@ StaticWrenchFunction::StaticWrenchFunction(const mc_rbdyn::RobotFrame & frame, d
   addOutputDependency<StaticWrenchFunction>(Output::Jacobian, Update::Jacobian);
   auto & tvm_robot = frame_->robot().tvmRobot();
   addInputDependency<StaticWrenchFunction>(Update::Jacobian, tvm_robot, Robot::Output::FV);
+  // B uses the Jacobian of the same update when the objective is a joint torque
+  addInternalDependency<StaticWrenchFunction>(Update::B, Update::Jacobian);
 
   // Only tau is a variable: the jacobian of every declared variable is then defined
   addVariable(tvm_robot_.tau(), true);
@@ -64,7 +67,19 @@ void StaticWrenchFunction::updateJacobian()
 
 void StaticWrenchFunction::updateb() // A tau + b = 0
 {
+  if(hasTorqueTarget_) { wrench_ = sva::ForceVecd(Eigen::Vector6d(staticJacMatTranspose_ * torque_)); }
   b_ = -wrench_.vector();
+}
+
+void StaticWrenchFunction::targetTorque(const Eigen::VectorXd & tau)
+{
+  if(tau.size() != robot_.mb().nrDof())
+  {
+    mc_rtc::log::error_and_throw("[StaticWrenchFunction] Torque target has size {} but {} (nrDof) is expected",
+                                 tau.size(), robot_.mb().nrDof());
+  }
+  torque_ = tau;
+  hasTorqueTarget_ = true;
 }
 
 sva::ForceVecd StaticWrenchFunction::currentWrench()
@@ -76,6 +91,7 @@ sva::ForceVecd StaticWrenchFunction::currentWrench()
 
 void StaticWrenchFunction::reset()
 {
+  hasTorqueTarget_ = false;
   wrench_ = currentWrench();
 }
 

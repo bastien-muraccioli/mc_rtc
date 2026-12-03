@@ -61,6 +61,16 @@ public:
    */
   void targetWrench(const sva::ForceVecd & worldWrench);
 
+  /*! \brief Set the task's target as a joint torque
+   *
+   * The target wrench is \f$\bar{J}^T \tau\f$, recomputed at every solver update with the Jacobian used by the
+   * task (no one-step delay as when computing it from dynamicJacobianTranspose() before the solve). Setting a
+   * wrench target or resetting the task goes back to a wrench target.
+   *
+   * \param tau Full dof vector in RBDyn order (floating-base entries used as given, usually zero)
+   */
+  void targetTorque(const Eigen::VectorXd & tau);
+
   /*! \brief Retrieve the controlled frame name */
   inline const std::string & frameName() const noexcept { return frame_->name(); }
 

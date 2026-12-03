@@ -61,6 +61,19 @@ void WrenchTask::reset()
   }
 }
 
+void WrenchTask::targetTorque(const Eigen::VectorXd & tau)
+{
+  switch(backend_)
+  {
+    case Backend::TVM:
+      tvm_error(errorT)->targetTorque(tau);
+      break;
+    default:
+      mc_rtc::log::error("[{}] targetTorque is only implemented for the TVM backend", name());
+      break;
+  }
+}
+
 sva::ForceVecd WrenchTask::targetWrench() const
 {
   switch(backend_)

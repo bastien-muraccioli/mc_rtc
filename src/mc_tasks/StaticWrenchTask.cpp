@@ -42,35 +42,26 @@ void StaticWrenchTask::load(mc_solver::QPSolver & solver, const mc_rtc::Configur
   if(config.has("target")) { targetWrench(config("target")); }
 }
 
+void StaticWrenchTask::targetTorque(const Eigen::VectorXd & tau)
+{ tvm_error(errorT)->targetTorque(tau); }
+
 sva::ForceVecd StaticWrenchTask::targetWrench() const
-{
-  return tvm_error(errorT)->targetWrench();
-}
+{ return tvm_error(errorT)->targetWrench(); }
 
 void StaticWrenchTask::targetWrench(const sva::ForceVecd & worldWrench)
-{
-  tvm_error(errorT)->targetWrench(worldWrench);
-}
+{ tvm_error(errorT)->targetWrench(worldWrench); }
 
 sva::ForceVecd StaticWrenchTask::currentWrench()
-{
-  return tvm_error(errorT)->currentWrench();
-}
+{ return tvm_error(errorT)->currentWrench(); }
 
 double StaticWrenchTask::pinvDamping() const
-{
-  return tvm_error(errorT)->damping();
-}
+{ return tvm_error(errorT)->damping(); }
 
 void StaticWrenchTask::pinvDamping(double lambda)
-{
-  tvm_error(errorT)->damping(lambda);
-}
+{ tvm_error(errorT)->damping(lambda); }
 
 Eigen::MatrixXd StaticWrenchTask::staticJacobianTranspose() const
-{
-  return tvm_error(errorT)->staticJacobianTranspose();
-}
+{ return tvm_error(errorT)->staticJacobianTranspose(); }
 
 void StaticWrenchTask::addToLogger(mc_rtc::Logger & logger)
 {
@@ -97,12 +88,12 @@ void StaticWrenchTask::addToGUI(mc_rtc::gui::StateBuilder & gui)
                  mc_rtc::gui::Force(
                      "wrench", fConf_current, [this]() { return this->currentWrench(); },
                      [this]() { return this->frame_->position(); }));
-  gui.addElement({"Tasks", name_, "Gains"},
-                 mc_rtc::gui::NumberInput(
-                     "weight", [this]() { return this->weight(); }, [this](const double & w) { this->weight(w); }),
-                 mc_rtc::gui::NumberInput(
-                     "pinvDamping", [this]() { return this->pinvDamping(); },
-                     [this](const double & d) { this->pinvDamping(d); }));
+  gui.addElement(
+      {"Tasks", name_, "Gains"},
+      mc_rtc::gui::NumberInput(
+          "weight", [this]() { return this->weight(); }, [this](const double & w) { this->weight(w); }),
+      mc_rtc::gui::NumberInput(
+          "pinvDamping", [this]() { return this->pinvDamping(); }, [this](const double & d) { this->pinvDamping(d); }));
 }
 
 } // namespace mc_tasks
@@ -116,7 +107,8 @@ static auto registered = mc_tasks::MetaTaskLoader::register_load_function(
     {
       const auto robotIndex = robotIndexFromConfig(config, solver.robots(), "static_wrench");
       const auto & frame = solver.robots().robot(robotIndex).frame(config("frame"));
-      auto t = std::make_shared<mc_tasks::StaticWrenchTask>(frame, config("weight", 500.0), config("pinvDamping", 1e-2));
+      auto t =
+          std::make_shared<mc_tasks::StaticWrenchTask>(frame, config("weight", 500.0), config("pinvDamping", 1e-2));
       t->reset();
       t->load(solver, config);
       return t;
