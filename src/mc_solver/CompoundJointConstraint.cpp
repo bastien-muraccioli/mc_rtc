@@ -99,8 +99,9 @@ struct TVMCompoundJointConstraint
 {
   std::vector<mc_tvm::CompoundJointFunctionPtr> functions_;
   std::vector<tvm::TaskWithRequirementsPtr> constraints_;
+  std::string robotName_;
 
-  TVMCompoundJointConstraint(const mc_rbdyn::Robot & robot)
+  TVMCompoundJointConstraint(const mc_rbdyn::Robot & robot) : robotName_(robot.name())
   {
     const auto & descs = robot.module().compoundJoints();
     functions_.reserve(descs.size());
@@ -113,7 +114,12 @@ struct TVMCompoundJointConstraint
 
   void addToSolver(mc_solver::TVMQPSolver & solver)
   {
-    for(const auto & f : functions_) { constraints_.push_back(solver.problem().add(f <= 0.)); }
+    for(const auto & f : functions_)
+    {
+      constraints_.push_back(solver.problem().add(f <= 0.));
+      solver.monitorConstraint(fmt::format("compoundJoint_{}/{}", robotName_, constraints_.size() - 1),
+                               constraints_.back());
+    }
   }
 
   void removeFromSolver(mc_solver::TVMQPSolver & solver)

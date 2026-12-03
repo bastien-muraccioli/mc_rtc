@@ -21,6 +21,35 @@ struct DynamicFunction;
 namespace mc_solver
 {
 
+/** Status of a monitored constraint after the last solve (see TVMQPSolver::monitorConstraint)
+ *
+ * Every row of the linearized constraint \f$ l \leq J x \leq u \f$ (or \f$ J x = e \f$) is evaluated at the solution
+ * of the last solve. A row is active when \f$ J x \f$ is at one of its bounds (within the monitoring tolerance) and
+ * violated when it is beyond. Rows with equal bounds (\f$ l = u \f$) and equality constraints are fixed rows: they are
+ * never reported active, only their violation is reported.
+ */
+struct MC_SOLVER_DLLAPI ConstraintStatus
+{
+  /** Unique name of the constraint, e.g. kinematics_<robot>/position */
+  std::string name;
+  /** Name of each row (e.g. joint names), the row index if none were given */
+  std::vector<std::string> rows;
+  /** Priority level of the constraint in the problem */
+  int priority = 0;
+  /** True for an equality constraint */
+  bool equality = false;
+  /** Row activity: -1 at the lower bound, 1 at the upper bound, 0 inactive (or fixed row) */
+  Eigen::VectorXd active;
+  /** Row violation (>= 0): distance of J x beyond its bounds */
+  Eigen::VectorXd violation;
+  /** Number of active rows */
+  int nActive = 0;
+  /** Largest row violation */
+  double maxViolation = 0.0;
+  /** Names of the active rows, with the bound they are at */
+  std::string activeRows() const;
+};
+
 /** This implements the QPSolver interface for the TVM backend
  *
  * This solver can accepts tasks and constraints from mc_rtc
@@ -44,6 +73,50 @@ struct MC_SOLVER_DLLAPI TVMQPSolver final : public QPSolver
 
   /** Access the internal problem */
   inline tvm::LinearizedControlProblem & problem() noexcept { return problem_; }
+
+  /** Register a constraint (or task) of the problem for monitoring
+   *
+   * Registering is cheap and done by the constraint sets of mc_rtc whether monitoring is enabled or not: the status is
+   * only computed when monitoring is enabled (see monitorConstraints). An entry is dropped once its task is no longer
+   * in the problem, registering a task already registered (or a name already used) replaces the previous entry.
+   *
+   * \param name Unique name, e.g. kinematics_<robot>/position
+   *
+   * \param task Task (or constraint) as returned by problem().add
+   *
+   * \param rows Optional name of each row of the constraint (e.g. joint names)
+   */
+  void monitorConstraint(const std::string & name,
+                         const tvm::TaskWithRequirementsPtr & task,
+                         std::vector<std::string> rows = {});
+
+  /** Enable/disable the computation of the constraints status after each solve
+   *
+   * \param log Add the status of every monitored constraint to the log: QPConstraint_<name>_active (-1/0/1 per row),
+   * QPConstraint_<name>_violation (per row), QPConstraint_<name>_nActive and QPConstraint_<name>_maxViolation. Disabled
+   * by default.
+   *
+   * \param gui Add a table of the monitored constraints to the GUI (Solver > Constraints). Disabled by default.
+   *
+   * \param tolerance A row is active when J x is within tolerance * max(1, |bound|) of its bound
+   */
+  void monitorConstraints(bool log, bool gui, double tolerance = 1e-6);
+
+  /** Load the monitoring options (log, gui, tolerance) from a configuration */
+  void monitorConstraints(const mc_rtc::Configuration & config);
+
+  /** True if the constraints status is computed after each solve */
+  inline bool monitoringConstraints() const noexcept { return monitorLog_ || monitorGui_; }
+
+  /** Status of the monitored constraints after the last solve (empty if monitoring is disabled) */
+  std::vector<ConstraintStatus> constraintsStatus() const;
+
+  /** Name of each degree of freedom of a robot, in the order of its tvm variables (joint name, <joint>_<k> for a
+   * joint with several dofs), to name the rows of a monitored constraint
+   *
+   * \param floatingBase Include the floating base dofs (<joint>_0 .. <joint>_5) first, otherwise only the joints
+   */
+  static std::vector<std::string> dofNames(const mc_rbdyn::Robot & robot, bool floatingBase);
 
   /** Access the internal problem (const) */
   inline const tvm::LinearizedControlProblem & problem() const noexcept { return problem_; }
@@ -77,6 +150,26 @@ private:
   tvm::LinearizedControlProblem problem_;
   /** Solver scheme */
   tvm::scheme::WeightedLeastSquares solver_;
+  /** Monitored constraints */
+  struct MonitoredConstraint
+  {
+    tvm::TaskWithRequirementsPtr task;
+    ConstraintStatus status;
+    bool logged = false;
+  };
+  // Shared pointers: the log entries and GUI keep a reference to their entry
+  std::vector<std::shared_ptr<MonitoredConstraint>> monitored_;
+  bool monitorLog_ = false;
+  bool monitorGui_ = false;
+  double monitorTolerance_ = 1e-6;
+  /** Compute the status of the monitored constraints (after a solve) */
+  void updateConstraintsStatus();
+  /** Add/remove the log entries of a monitored constraint */
+  void addMonitorLog(MonitoredConstraint & m);
+  void removeMonitorLog(MonitoredConstraint & m);
+  /** Add/remove the GUI of the monitored constraints */
+  void addMonitorGui();
+  void removeMonitorGui();
   /** Contact data on the solver side */
   struct ContactData
   {

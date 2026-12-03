@@ -47,6 +47,7 @@ struct TVMCoMIncPlaneConstr
   {
     constraint_ = solver.problem().add(function_ >= 0., tvm::task_dynamics::VelocityDamper(solver.dt(), config_),
                                        {tvm::requirements::PriorityLevel(0)});
+    solver.monitorConstraint(fmt::format("comIncPlane_{}", function_->robot().name()), constraint_);
   }
 
   void removeFromSolver(mc_solver::TVMQPSolver & solver)

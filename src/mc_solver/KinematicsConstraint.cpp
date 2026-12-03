@@ -66,6 +66,10 @@ void TVMKinematicsConstraint::addToSolver(mc_solver::TVMQPSolver & solver)
     }
   }
 
+  // Row names of the monitored constraints (TVMQPSolver::monitorConstraint)
+  const auto dofs = TVMQPSolver::dofNames(robot_, false);
+  const auto name = fmt::format("kinematics_{}", robot_.name());
+
   /** Velocity limits */
   int startDof = tvm_robot.qFloatingBase()->space().tSize();
   auto nDof = tvm_robot.qJoints()->space().tSize();
@@ -83,12 +87,14 @@ void TVMKinematicsConstraint::addToSolver(mc_solver::TVMQPSolver & solver)
                                                          Eigen::VectorXd::Constant(nParams, 1, damperSecond_[4])}),
         {tvm::requirements::PriorityLevel(0)});
     constraints_.push_back(jl);
+    solver.monitorConstraint(name + "/position", jl, dofs);
 
     /** Add Velocity limits to the QP problem */
     auto vL =
         solver.problem().add(vl <= tvm::dot(tvm_robot.qJoints()) <= vu,
                              tvm::task_dynamics::Proportional(damperSecond_[4]), {tvm::requirements::PriorityLevel(0)});
     constraints_.push_back(vL);
+    solver.monitorConstraint(name + "/velocity", vL, dofs);
   }
   else
   {
@@ -99,12 +105,14 @@ void TVMKinematicsConstraint::addToSolver(mc_solver::TVMQPSolver & solver)
                                                          Eigen::VectorXd::Constant(nParams, 1, damper_[2])}),
         {tvm::requirements::PriorityLevel(0)});
     constraints_.push_back(jl);
+    solver.monitorConstraint(name + "/position", jl, dofs);
 
     /** Add Velocity limits to the QP problem */
     auto vL =
         solver.problem().add(vl <= tvm::dot(tvm_robot.qJoints()) <= vu,
                              tvm::task_dynamics::Proportional(1 / solver.dt()), {tvm::requirements::PriorityLevel(0)});
     constraints_.push_back(vL);
+    solver.monitorConstraint(name + "/velocity", vL, dofs);
   }
 
   /** Acceleration limits */
@@ -113,6 +121,7 @@ void TVMKinematicsConstraint::addToSolver(mc_solver::TVMQPSolver & solver)
   auto aL = solver.problem().add(al <= tvm::dot(tvm_robot.qJoints(), 2) <= au, tvm::task_dynamics::None{},
                                  {tvm::requirements::PriorityLevel(0)});
   constraints_.push_back(aL);
+  solver.monitorConstraint(name + "/acceleration", aL, dofs);
   /** Mimic constraints */
   for(const auto & m : tvm_robot.mimics())
   {
@@ -128,6 +137,7 @@ void TVMKinematicsConstraint::addToSolver(mc_solver::TVMQPSolver & solver)
       solver.problem().add(tvm::hint::Substitution(solver.problem().constraint(*mimic), tvm::dot(f, 2),
                                                    tvm::constant::fullRank, tvm::hint::internal::DiagonalCalculator{}));
       mimics_constraints_.push_back(mimic);
+      solver.monitorConstraint(fmt::format("kinematics_{}/mimic_{}", robot_.name(), f->name()), mimic);
       startIdx += f->size();
     }
   }
@@ -140,6 +150,7 @@ void TVMKinematicsConstraint::addToSolver(mc_solver::TVMQPSolver & solver)
   auto jL =
       solver.problem().add(jl <= jerk_fn <= ju, tvm::task_dynamics::None{}, {tvm::requirements::PriorityLevel(0)});
   constraints_.push_back(jL);
+  solver.monitorConstraint(name + "/jerk", jL, dofs);
 }
 
 void TVMKinematicsConstraint::removeFromSolver(mc_solver::TVMQPSolver & solver)

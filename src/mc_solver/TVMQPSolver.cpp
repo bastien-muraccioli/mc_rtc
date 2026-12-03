@@ -13,6 +13,8 @@
 #include <mc_tvm/Robot.h>
 
 #include <mc_rtc/gui/Force.h>
+#include <mc_rtc/gui/Label.h>
+#include <mc_rtc/gui/Table.h>
 
 #include <tvm/solver/defaultLeastSquareSolver.h>
 #include <tvm/task_dynamics/ProportionalDerivative.h>
@@ -39,6 +41,234 @@ TVMQPSolver::TVMQPSolver(mc_rbdyn::RobotsPtr robots, double dt)
 }
 
 TVMQPSolver::TVMQPSolver(double dt) : QPSolver(dt, Backend::TVM), solver_(tvm::solver::DefaultLSSolverOptions{}) {}
+
+std::string ConstraintStatus::activeRows() const
+{
+  std::string out;
+  for(Eigen::Index i = 0; i < active.size(); ++i)
+  {
+    if(active(i) == 0) { continue; }
+    if(!out.empty()) { out += ", "; }
+    out += rows[static_cast<size_t>(i)] + (active(i) < 0 ? " (lower)" : " (upper)");
+  }
+  return out;
+}
+
+void TVMQPSolver::monitorConstraint(const std::string & name,
+                                    const tvm::TaskWithRequirementsPtr & task,
+                                    std::vector<std::string> rows)
+{
+  if(!task) { return; }
+  auto it = std::find_if(monitored_.begin(), monitored_.end(),
+                         [&](const auto & m) { return m->status.name == name || m->task == task; });
+  auto m = it != monitored_.end() ? *it : monitored_.emplace_back(std::make_shared<MonitoredConstraint>());
+  if(m->logged && m->status.name != name) { removeMonitorLog(*m); }
+  m->task = task;
+  m->status.name = name;
+  m->status.rows = std::move(rows);
+  if(monitorLog_ && !m->logged) { addMonitorLog(*m); }
+}
+
+std::vector<std::string> TVMQPSolver::dofNames(const mc_rbdyn::Robot & robot, bool floatingBase)
+{
+  std::vector<std::string> names;
+  const auto & mb = robot.mb();
+  const bool hasFloatingBase = mb.nrJoints() > 0 && mb.joint(0).type() == rbd::Joint::Free;
+  for(int i = 0; i < mb.nrJoints(); ++i)
+  {
+    const auto & j = mb.joint(i);
+    if(i == 0 && hasFloatingBase && !floatingBase) { continue; }
+    if(j.dof() == 1) { names.push_back(j.name()); }
+    else
+    {
+      for(int k = 0; k < j.dof(); ++k) { names.push_back(fmt::format("{}_{}", j.name(), k)); }
+    }
+  }
+  return names;
+}
+
+void TVMQPSolver::monitorConstraints(bool log, bool gui, double tolerance)
+{
+  monitorTolerance_ = tolerance;
+  if(log != monitorLog_)
+  {
+    monitorLog_ = log;
+    for(auto & m : monitored_)
+    {
+      if(log) { addMonitorLog(*m); }
+      else
+      {
+        removeMonitorLog(*m);
+      }
+    }
+  }
+  if(gui != monitorGui_)
+  {
+    monitorGui_ = gui;
+    if(gui) { addMonitorGui(); }
+    else
+    {
+      removeMonitorGui();
+    }
+  }
+}
+
+void TVMQPSolver::monitorConstraints(const mc_rtc::Configuration & config)
+{
+  bool log = monitorLog_;
+  bool gui = monitorGui_;
+  double tolerance = monitorTolerance_;
+  config("log", log);
+  config("gui", gui);
+  config("tolerance", tolerance);
+  monitorConstraints(log, gui, tolerance);
+}
+
+std::vector<ConstraintStatus> TVMQPSolver::constraintsStatus() const
+{
+  std::vector<ConstraintStatus> out;
+  if(!monitoringConstraints()) { return out; }
+  out.reserve(monitored_.size());
+  for(const auto & m : monitored_) { out.push_back(m->status); }
+  return out;
+}
+
+void TVMQPSolver::updateConstraintsStatus()
+{
+  // Bounds this large are infinite (the TVM schemes use tvm::constant::big_number for unbounded rows)
+  constexpr double infinity = 1e15;
+  for(auto it = monitored_.begin(); it != monitored_.end();)
+  {
+    auto & m = **it;
+    auto c = problem_.constraintNoThrow(*m.task);
+    if(!c)
+    {
+      // The task left the problem
+      removeMonitorLog(m);
+      it = monitored_.erase(it);
+      continue;
+    }
+    auto & s = m.status;
+    const auto n = c->size();
+    Eigen::VectorXd value = Eigen::VectorXd::Zero(n);
+    for(const auto & x : c->variables()) { value += c->jacobian(*x) * x->value(); }
+    auto rhs = [&](const Eigen::VectorXd & b) -> Eigen::VectorXd
+    {
+      switch(c->rhs())
+      {
+        case tvm::constraint::RHS::AS_GIVEN:
+          return b;
+        case tvm::constraint::RHS::OPPOSITE:
+          return -b;
+        default:
+          return Eigen::VectorXd::Zero(n);
+      }
+    };
+    Eigen::VectorXd lb = Eigen::VectorXd::Constant(n, -std::numeric_limits<double>::infinity());
+    Eigen::VectorXd ub = Eigen::VectorXd::Constant(n, std::numeric_limits<double>::infinity());
+    s.equality = false;
+    switch(c->type())
+    {
+      case tvm::constraint::Type::EQUAL:
+        lb = ub = rhs(c->e());
+        s.equality = true;
+        break;
+      case tvm::constraint::Type::GREATER_THAN:
+        lb = rhs(c->l());
+        break;
+      case tvm::constraint::Type::LOWER_THAN:
+        ub = rhs(c->u());
+        break;
+      case tvm::constraint::Type::DOUBLE_SIDED:
+        lb = rhs(c->l());
+        ub = rhs(c->u());
+        break;
+    }
+    s.priority = problem_.constraintWithRequirements(*m.task).requirements->priorityLevel().value();
+    if(s.rows.size() != static_cast<size_t>(n))
+    {
+      s.rows.resize(static_cast<size_t>(n));
+      for(int i = 0; i < n; ++i)
+      {
+        if(s.rows[static_cast<size_t>(i)].empty()) { s.rows[static_cast<size_t>(i)] = std::to_string(i); }
+      }
+    }
+    s.active.setZero(n);
+    s.violation.setZero(n);
+    s.nActive = 0;
+    for(int i = 0; i < n; ++i)
+    {
+      const double v = value(i);
+      const bool hasLower = std::isfinite(lb(i)) && lb(i) > -infinity;
+      const bool hasUpper = std::isfinite(ub(i)) && ub(i) < infinity;
+      if(hasLower) { s.violation(i) += std::max(lb(i) - v, 0.0); }
+      if(hasUpper) { s.violation(i) += std::max(v - ub(i), 0.0); }
+      if(s.equality) { continue; }
+      const double tolL = monitorTolerance_ * std::max(1.0, std::abs(lb(i)));
+      const double tolU = monitorTolerance_ * std::max(1.0, std::abs(ub(i)));
+      if(hasLower && hasUpper && ub(i) - lb(i) <= std::min(tolL, tolU)) { continue; } // fixed row
+      if(hasLower && v - lb(i) <= tolL) { s.active(i) = -1; }
+      else if(hasUpper && ub(i) - v <= tolU) { s.active(i) = 1; }
+      if(s.active(i) != 0) { ++s.nActive; }
+    }
+    s.maxViolation = n > 0 ? s.violation.maxCoeff() : 0.0;
+    ++it;
+  }
+}
+
+void TVMQPSolver::addMonitorLog(MonitoredConstraint & m)
+{
+  if(!logger_ || m.logged) { return; }
+  auto it = std::find_if(monitored_.begin(), monitored_.end(), [&](const auto & ptr) { return ptr.get() == &m; });
+  if(it == monitored_.end()) { return; }
+  auto ptr = *it; // keeps the entry alive in the callbacks
+  const auto prefix = "QPConstraint_" + m.status.name;
+  logger_->addLogEntry(prefix + "_active", &m, [ptr]() -> const Eigen::VectorXd & { return ptr->status.active; });
+  logger_->addLogEntry(prefix + "_violation", &m, [ptr]() -> const Eigen::VectorXd & { return ptr->status.violation; });
+  logger_->addLogEntry(prefix + "_nActive", &m, [ptr]() { return ptr->status.nActive; });
+  logger_->addLogEntry(prefix + "_maxViolation", &m, [ptr]() { return ptr->status.maxViolation; });
+  m.logged = true;
+}
+
+void TVMQPSolver::removeMonitorLog(MonitoredConstraint & m)
+{
+  if(!logger_ || !m.logged) { return; }
+  logger_->removeLogEntries(&m);
+  m.logged = false;
+}
+
+void TVMQPSolver::addMonitorGui()
+{
+  if(!gui_) { return; }
+  gui_->addElement(this, {"Solver", "Constraints"},
+                   mc_rtc::gui::Label("Active rows",
+                                      [this]()
+                                      {
+                                        int n = 0;
+                                        for(const auto & m : monitored_) { n += m->status.nActive; }
+                                        return n;
+                                      }),
+                   mc_rtc::gui::Table("Constraints",
+                                      {"Constraint", "Priority", "Active", "Max violation", "Active rows"},
+                                      [this]()
+                                      {
+                                        std::vector<std::vector<std::string>> data;
+                                        for(const auto & m : monitored_)
+                                        {
+                                          const auto & s = m->status;
+                                          data.push_back({s.name, std::to_string(s.priority),
+                                                          fmt::format("{}/{}", s.nActive, s.active.size()),
+                                                          fmt::format("{:.3g}", s.maxViolation), s.activeRows()});
+                                        }
+                                        return data;
+                                      }));
+}
+
+void TVMQPSolver::removeMonitorGui()
+{
+  if(!gui_) { return; }
+  gui_->removeElements(this);
+}
 
 size_t TVMQPSolver::getContactIdx(const mc_rbdyn::Contact & contact)
 {
@@ -129,6 +359,7 @@ bool TVMQPSolver::runCommon()
   auto start_t = mc_rtc::clock::now();
   auto r = solver_.solve(problem_);
   solve_dt_ = mc_rtc::clock::now() - start_t;
+  if(r && monitoringConstraints()) { updateConstraintsStatus(); }
   return r;
 }
 
@@ -537,6 +768,7 @@ void TVMQPSolver::addContactToDynamics(const std::string & robot,
   {
     auto & f = forces[i];
     constraints.push_back(problem_.add(dir * frictionCone * f >= 0.0, {tvm::requirements::PriorityLevel(0)}));
+    monitorConstraint(fmt::format("friction_{}::{}/point_{}", robot, frame.name(), i), constraints.back());
   }
 }
 
@@ -610,6 +842,8 @@ auto TVMQPSolver::addVirtualContactImpl(const mc_rbdyn::Contact & contact) -> st
             mc_rtc::log::error_and_throw("[TVMQPSolver] The geometric contact constraint type is invalid");
             break;
         }
+        monitorConstraint(fmt::format("contact_{}::{}/{}::{}", r1.name(), f1.name(), r2.name(), f2.name()),
+                          data.contactConstraint_, {"wx", "wy", "wz", "vx", "vy", "vz"});
         // Breaking out of the for loop in case there is more than one contact constraint in the solver
         break;
       }

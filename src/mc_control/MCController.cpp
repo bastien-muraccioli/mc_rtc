@@ -130,6 +130,22 @@ MCController::MCController(const std::vector<std::shared_ptr<mc_rbdyn::RobotModu
   qpsolver->logger(logger_);
   qpsolver->gui(gui_);
   qpsolver->controller(this);
+  /* Solver options */
+  if(auto solver_config = config.find("solver"))
+  {
+    if(auto monitor = solver_config->find("monitor_constraints"))
+    {
+      if(qpsolver->backend() == Backend::TVM)
+      {
+        mc_solver::TVMQPSolver::from_solver(*qpsolver).monitorConstraints(*monitor);
+      }
+      else
+      {
+        mc_rtc::log::warning(
+            "[MCController] solver: monitor_constraints is only supported with the TVM backend, ignored");
+      }
+    }
+  }
 
   std::string main_robot_name = config.find<std::string>("MainRobot", "name").value_or(robot_modules[0]->name);
   loadRobot(robot_modules[0], main_robot_name);

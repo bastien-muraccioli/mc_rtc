@@ -39,6 +39,7 @@ struct TVMCollisionConstraint
     mc_rbdyn::Collision collision;
     mc_tvm::CollisionFunctionPtr function;
     tvm::TaskWithRequirementsPtr task;
+    std::string name; // monitored constraint name
   };
   /** All collisions handled by this constraint */
   std::vector<CollisionData> data_;
@@ -106,6 +107,7 @@ struct TVMCollisionConstraint
     auto & c1 = r1.tvmConvex(col.body1);
     auto & c2 = r2.tvmConvex(col.body2);
     data.function = std::make_shared<mc_tvm::CollisionFunction>(c1, c2, r1Selector, r2Selector, solver.dt());
+    data.name = fmt::format("collision_{}::{}/{}::{}", r1.name(), col.body1, r2.name(), col.body2);
     return data;
   }
 
@@ -122,6 +124,7 @@ struct TVMCollisionConstraint
                                                                  col.overDamping, col.lambda},
                                                                 tvm::constant::big_number),
                              {tvm::requirements::PriorityLevel(0)});
+    solver.monitorConstraint(data.name, data.task);
   }
 };
 

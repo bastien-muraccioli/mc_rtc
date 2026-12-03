@@ -75,6 +75,33 @@
         "$ref": "../ConstraintSet/CollisionsConstraint.json"
       }
     },
+    "solver": {
+      "type": "object",
+      "description": "Options of the QP solver",
+      "properties": {
+        "monitor_constraints": {
+          "type": "object",
+          "description": "Status of the constraints after each solve (TVM backend only): active rows (at one of their bounds) and violation of every row of the monitored constraints (kinematics, dynamics, collisions, contacts...)",
+          "properties": {
+            "log": {
+              "type": "boolean",
+              "default": false,
+              "description": "Log the status of every monitored constraint: QPConstraint_<name>_active (-1 at the lower bound, 1 at the upper bound, 0 otherwise, per row), QPConstraint_<name>_violation (per row), QPConstraint_<name>_nActive and QPConstraint_<name>_maxViolation"
+            },
+            "gui": {
+              "type": "boolean",
+              "default": false,
+              "description": "Show a table of the monitored constraints in the GUI (Solver > Constraints)"
+            },
+            "tolerance": {
+              "type": "number",
+              "default": 1e-6,
+              "description": "A row is active when its value is within tolerance * max(1, |bound|) of the bound"
+            }
+          }
+        }
+      }
+    },
     "contacts": {
       "type": "array",
       "description": "Initial set of contacts.",

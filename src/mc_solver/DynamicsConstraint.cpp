@@ -282,9 +282,14 @@ void DynamicsConstraint::addToSolverImpl(QPSolver & solver)
         tu_lim.tail(nJ) *= overload_->peakRatio;
       }
 
+      const auto & robot = solver.robot(robotIndex_);
+      const auto dofs = TVMQPSolver::dofNames(robot, true);
+      auto & tvm_solver = static_cast<TVMQPSolver &>(solver);
+      const auto name = fmt::format("dynamics_{}", robot.name());
       auto tL = problem.add(tl_lim <= tvm_robot.tau() <= tu_lim, tvm::task_dynamics::None(),
                             {tvm::requirements::PriorityLevel(0)});
       constraints_.push_back(tL);
+      tvm_solver.monitorConstraint(name + "/torque", tL, dofs);
 
       if(overload_ && activateConstraints_)
       {
@@ -298,6 +303,7 @@ void DynamicsConstraint::addToSolverImpl(QPSolver & solver)
         {
           auto tO = problem.add(overload_fn_ <= 0., tvm::task_dynamics::None(), {tvm::requirements::PriorityLevel(0)});
           constraints_.push_back(tO);
+          tvm_solver.monitorConstraint(name + "/torque_overload", tO);
         }
       }
 
@@ -307,10 +313,12 @@ void DynamicsConstraint::addToSolverImpl(QPSolver & solver)
       auto tDL =
           problem.add(tdl_lim <= taud_fn <= tdu_lim, tvm::task_dynamics::None(), {tvm::requirements::PriorityLevel(0)});
       constraints_.push_back(tDL);
+      tvm_solver.monitorConstraint(name + "/torque_derivative", tDL, dofs);
 
       mc_tvm::DynamicFunctionPtr dyn_fn = *static_cast<mc_tvm::DynamicFunctionPtr *>(motion_constr_.get());
       auto dyn = problem.add(dyn_fn == 0., tvm::task_dynamics::None(), {tvm::requirements::PriorityLevel(0)});
       constraints_.push_back(dyn);
+      tvm_solver.monitorConstraint(name + "/equation", dyn, dofs);
       auto cstr = problem.constraint(*dyn);
       problem.add(tvm::hint::Substitution(cstr, tvm_robot.tau()));
       break;

@@ -114,6 +114,9 @@ private:
     auto upper = data.fn->dof().cwiseProduct(data.upperSpeed);
     data.task = solver.problem().add(lower <= data.fn <= upper, tvm::task_dynamics::Proportional(1 / solver.dt()),
                                      {tvm::requirements::PriorityLevel(0)});
+    const auto & frame = data.fn->frame();
+    solver.monitorConstraint(fmt::format("boundedSpeed_{}::{}", frame.robot().name(), frame.name()), data.task,
+                             {"wx", "wy", "wz", "vx", "vy", "vz"});
   }
 
   void removeBoundedSpeed(TVMQPSolver & solver, BoundedSpeedData & data)
