@@ -114,7 +114,7 @@ void TrajectoryTaskGeneric::addToSolver(mc_solver::QPSolver & solver)
         auto addTask = [&, this](auto & error)
         {
           auto trajectory = tvm_trajectory(trajectoryT_);
-          tvm::requirements::SolvingRequirements reqs{tvm::requirements::PriorityLevel(1),
+          tvm::requirements::SolvingRequirements reqs{tvm::requirements::PriorityLevel(priority_),
                                                       tvm::requirements::Weight(weight_),
                                                       tvm::requirements::AnisotropicWeight(trajectory->dimWeight_)};
           tvm::FunctionPtr error_ptr(&error, [](tvm::function::abstract::Function *) {});
@@ -279,6 +279,27 @@ void TrajectoryTaskGeneric::weight(double w)
 
 double TrajectoryTaskGeneric::weight() const
 { return weight_; }
+
+void TrajectoryTaskGeneric::priority(int p)
+{
+  if(p < 0) { mc_rtc::log::error_and_throw("[{}] The priority must be >= 0 (got {})", name_, p); }
+  if(p == priority_) { return; }
+  if(backend_ != Backend::TVM)
+  {
+    mc_rtc::log::warning("[{}] The task priority is only supported with the TVM backend, ignored", name_);
+    return;
+  }
+  if(inSolver_)
+  {
+    mc_rtc::log::warning("[{}] Priority changed while the task is in the solver, it will be applied the next time "
+                         "the task is added to the solver",
+                         name_);
+  }
+  priority_ = p;
+}
+
+int TrajectoryTaskGeneric::priority() const
+{ return priority_; }
 
 void TrajectoryTaskGeneric::dimWeight(const Eigen::VectorXd & w)
 {
@@ -547,6 +568,7 @@ void TrajectoryTaskGeneric::load(mc_solver::QPSolver & solver, const mc_rtc::Con
     }
   }
   if(config.has("weight")) { weight(config("weight")); }
+  if(config.has("priority")) { priority(config("priority")); }
   if(config.has("refVel")) { refVel(config("refVel")); }
   if(config.has("refAccel")) { refAccel(config("refAccel")); }
 }

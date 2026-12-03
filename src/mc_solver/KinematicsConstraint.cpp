@@ -68,7 +68,6 @@ void TVMKinematicsConstraint::addToSolver(mc_solver::TVMQPSolver & solver)
 
   // Row names of the monitored constraints (TVMQPSolver::monitorConstraint)
   const auto dofs = TVMQPSolver::dofNames(robot_, false);
-  const auto name = fmt::format("kinematics_{}", robot_.name());
 
   /** Velocity limits */
   int startDof = tvm_robot.qFloatingBase()->space().tSize();
@@ -76,52 +75,53 @@ void TVMKinematicsConstraint::addToSolver(mc_solver::TVMQPSolver & solver)
   auto vl = tvm_robot.limits().vl.segment(startDof, nDof) * velocityPercent_;
   auto vu = tvm_robot.limits().vu.segment(startDof, nDof) * velocityPercent_;
 
-  if(useCBF)
+  const auto name = fmt::format("kinematics_{}", robot_.name());
+  auto reqs = [&](const ConstraintPart & part, const char * partName)
+  { return solver.constraintRequirements(fmt::format("{}/{}", name, partName), part.priority, true); };
+  // Check the settings of every part before changing the problem
+  for(const auto & [part, partName] :
+      {std::make_pair(&parts_.position, "position"), std::make_pair(&parts_.velocity, "velocity"),
+       std::make_pair(&parts_.acceleration, "acceleration"), std::make_pair(&parts_.jerk, "jerk")})
   {
-    /** Add Joint limits to the QP problem */
-    auto jl = solver.problem().add(
-        ql <= tvm_robot.qJoints() <= qu,
-        tvm::task_dynamics::VelocityDamper(solver.dt(), {di, ds, Eigen::VectorXd::Constant(nParams, 1, 0),
-                                                         Eigen::VectorXd::Constant(nParams, 1, damperSecond_[2]),
-                                                         Eigen::VectorXd::Constant(nParams, 1, damperSecond_[3]),
-                                                         Eigen::VectorXd::Constant(nParams, 1, damperSecond_[4])}),
-        {tvm::requirements::PriorityLevel(0)});
-    constraints_.push_back(jl);
-    solver.monitorConstraint(name + "/position", jl, dofs);
-
-    /** Add Velocity limits to the QP problem */
-    auto vL =
-        solver.problem().add(vl <= tvm::dot(tvm_robot.qJoints()) <= vu,
-                             tvm::task_dynamics::Proportional(damperSecond_[4]), {tvm::requirements::PriorityLevel(0)});
-    constraints_.push_back(vL);
-    solver.monitorConstraint(name + "/velocity", vL, dofs);
+    if(part->enabled) { reqs(*part, partName); }
   }
-  else
+
+  /** Joint limits */
+  if(parts_.position.enabled)
   {
-    /** Add Joint limits to the QP problem */
-    auto jl = solver.problem().add(
-        ql <= tvm_robot.qJoints() <= qu,
-        tvm::task_dynamics::VelocityDamper(solver.dt(), {di, ds, Eigen::VectorXd::Constant(nParams, 1, 0),
-                                                         Eigen::VectorXd::Constant(nParams, 1, damper_[2])}),
-        {tvm::requirements::PriorityLevel(0)});
+    auto damper =
+        useCBF
+            ? tvm::task_dynamics::VelocityDamper(solver.dt(), {di, ds, Eigen::VectorXd::Constant(nParams, 1, 0),
+                                                               Eigen::VectorXd::Constant(nParams, 1, damperSecond_[2]),
+                                                               Eigen::VectorXd::Constant(nParams, 1, damperSecond_[3]),
+                                                               Eigen::VectorXd::Constant(nParams, 1, damperSecond_[4])})
+            : tvm::task_dynamics::VelocityDamper(solver.dt(), {di, ds, Eigen::VectorXd::Constant(nParams, 1, 0),
+                                                               Eigen::VectorXd::Constant(nParams, 1, damper_[2])});
+    auto jl = solver.problem().add(ql <= tvm_robot.qJoints() <= qu, damper, reqs(parts_.position, "position"));
     constraints_.push_back(jl);
     solver.monitorConstraint(name + "/position", jl, dofs);
+  }
 
-    /** Add Velocity limits to the QP problem */
-    auto vL =
-        solver.problem().add(vl <= tvm::dot(tvm_robot.qJoints()) <= vu,
-                             tvm::task_dynamics::Proportional(1 / solver.dt()), {tvm::requirements::PriorityLevel(0)});
+  /** Velocity limits */
+  if(parts_.velocity.enabled)
+  {
+    auto vL = solver.problem().add(vl <= tvm::dot(tvm_robot.qJoints()) <= vu,
+                                   tvm::task_dynamics::Proportional(useCBF ? damperSecond_[4] : 1 / solver.dt()),
+                                   reqs(parts_.velocity, "velocity"));
     constraints_.push_back(vL);
     solver.monitorConstraint(name + "/velocity", vL, dofs);
   }
 
   /** Acceleration limits */
-  auto al = tvm_robot.limits().al.segment(startDof, nDof);
-  auto au = tvm_robot.limits().au.segment(startDof, nDof);
-  auto aL = solver.problem().add(al <= tvm::dot(tvm_robot.qJoints(), 2) <= au, tvm::task_dynamics::None{},
-                                 {tvm::requirements::PriorityLevel(0)});
-  constraints_.push_back(aL);
-  solver.monitorConstraint(name + "/acceleration", aL, dofs);
+  if(parts_.acceleration.enabled)
+  {
+    auto al = tvm_robot.limits().al.segment(startDof, nDof);
+    auto au = tvm_robot.limits().au.segment(startDof, nDof);
+    auto aL = solver.problem().add(al <= tvm::dot(tvm_robot.qJoints(), 2) <= au, tvm::task_dynamics::None{},
+                                   reqs(parts_.acceleration, "acceleration"));
+    constraints_.push_back(aL);
+    solver.monitorConstraint(name + "/acceleration", aL, dofs);
+  }
   /** Mimic constraints */
   for(const auto & m : tvm_robot.mimics())
   {
@@ -143,14 +143,16 @@ void TVMKinematicsConstraint::addToSolver(mc_solver::TVMQPSolver & solver)
   }
 
   /** Jerk limits */
-  auto jl = tvm_robot.limits().jl.segment(startDof, nDof);
-  auto ju = tvm_robot.limits().ju.segment(startDof, nDof);
-  mc_tvm::DerivativeFunctionPtr jerk_fn =
-      std::make_shared<mc_tvm::DerivativeFunction>(robot_, solver.dt(), tvm::dot(tvm_robot.qJoints(), 2));
-  auto jL =
-      solver.problem().add(jl <= jerk_fn <= ju, tvm::task_dynamics::None{}, {tvm::requirements::PriorityLevel(0)});
-  constraints_.push_back(jL);
-  solver.monitorConstraint(name + "/jerk", jL, dofs);
+  if(parts_.jerk.enabled)
+  {
+    auto jl = tvm_robot.limits().jl.segment(startDof, nDof);
+    auto ju = tvm_robot.limits().ju.segment(startDof, nDof);
+    mc_tvm::DerivativeFunctionPtr jerk_fn =
+        std::make_shared<mc_tvm::DerivativeFunction>(robot_, solver.dt(), tvm::dot(tvm_robot.qJoints(), 2));
+    auto jL = solver.problem().add(jl <= jerk_fn <= ju, tvm::task_dynamics::None{}, reqs(parts_.jerk, "jerk"));
+    constraints_.push_back(jL);
+    solver.monitorConstraint(name + "/jerk", jL, dofs);
+  }
 }
 
 void TVMKinematicsConstraint::removeFromSolver(mc_solver::TVMQPSolver & solver)
@@ -284,16 +286,50 @@ KinematicsConstraint::KinematicsConstraint(const mc_rbdyn::Robots & robots,
 {
 }
 
+void KinematicsConstraint::parts(const Parts & parts)
+{
+  if(inSolver_)
+  {
+    mc_rtc::log::warning("[KinematicsConstraint] The parts take effect the next time the constraint is added to the "
+                         "solver");
+  }
+  parts_ = parts;
+}
+
+void KinematicsConstraint::configure(const mc_rtc::Configuration & config)
+{
+  auto parts = parts_;
+  bool any = parts.position.load(config, "position");
+  any = parts.velocity.load(config, "velocity") || any;
+  any = parts.acceleration.load(config, "acceleration") || any;
+  any = parts.jerk.load(config, "jerk") || any;
+  if(any) { this->parts(parts); }
+}
+
+void KinematicsConstraint::warnTasksBackendParts(const char * name, bool nonDefault)
+{
+  if(nonDefault && !tasksBackendWarned_)
+  {
+    mc_rtc::log::warning("[{}] The parts settings (enabled, priority) are only supported with the TVM backend, ignored",
+                         name);
+    tasksBackendWarned_ = true;
+  }
+}
+
 void KinematicsConstraint::addToSolverImpl(mc_solver::QPSolver & solver)
 {
   switch(backend_)
   {
     case QPSolver::Backend::Tasks:
+      warnTasksBackendParts("KinematicsConstraint", !parts_.position.isDefault() || !parts_.velocity.isDefault()
+                                                        || !parts_.acceleration.isDefault()
+                                                        || !parts_.jerk.isDefault());
       static_cast<tasks::qp::ConstraintFunction<tasks::qp::Bound> *>(constraint_.get())
           ->addToSolver(solver.robots().mbs(), static_cast<mc_solver::TasksQPSolver &>(solver).solver());
       break;
     case QPSolver::Backend::TVM:
       if(!activateConstraints_) break;
+      static_cast<TVMKinematicsConstraint *>(constraint_.get())->parts_ = parts_;
       static_cast<TVMKinematicsConstraint *>(constraint_.get())->addToSolver(tvm_solver(solver));
       break;
     default:

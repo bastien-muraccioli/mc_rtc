@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <mc_solver/KinematicsConstraint.h>
 #include <mc_solver/TVMQPSolver.h>
 
 #include <mc_tvm/Robot.h>
@@ -24,6 +25,8 @@ struct TVMKinematicsConstraint
   double velocityPercent_;
   std::vector<tvm::TaskWithRequirementsPtr> constraints_;
   std::vector<tvm::TaskWithRequirementsPtr> mimics_constraints_;
+  /** Parts added to the problem and their priority */
+  KinematicsConstraint::Parts parts_;
 
   TVMKinematicsConstraint(const mc_rbdyn::Robot & robot, const std::array<double, 3> & damper, double vp);
   TVMKinematicsConstraint(const mc_rbdyn::Robot & robot, const std::array<double, 5> & damperSecond, double vp);

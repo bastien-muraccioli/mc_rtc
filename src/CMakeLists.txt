@@ -448,6 +448,7 @@ set(mc_solver_SRC
     mc_solver/BoundedSpeedConstr.cpp
     mc_solver/CollisionsConstraint.cpp
     mc_solver/CoMIncPlaneConstr.cpp
+    mc_solver/ConstraintPart.cpp
     mc_solver/ConstraintSet.cpp
     mc_solver/CompoundJointConstraint.cpp
     mc_solver/ConstraintSetLoader.cpp
@@ -473,6 +474,7 @@ set(mc_solver_HDR
     ../include/mc_solver/CollisionsConstraint.h
     ../include/mc_solver/CoMIncPlaneConstr.h
     ../include/mc_solver/CompoundJointConstraint.h
+    ../include/mc_solver/ConstraintPart.h
     ../include/mc_solver/ConstraintSet.h
     ../include/mc_solver/ContactConstraint.h
     ../include/mc_solver/DynamicsConstraint.h

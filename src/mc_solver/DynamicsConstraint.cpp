@@ -237,12 +237,47 @@ void DynamicsConstraint::update(QPSolver & solver)
   }
 }
 
+void DynamicsConstraint::torqueParts(const TorqueParts & parts)
+{
+  if(inSolver_)
+  {
+    mc_rtc::log::warning("[DynamicsConstraint] The parts take effect the next time the constraint is added to the "
+                         "solver");
+  }
+  torqueParts_ = parts;
+}
+
+void DynamicsConstraint::configure(const mc_rtc::Configuration & config)
+{
+  KinematicsConstraint::configure(config);
+  auto parts = torqueParts_;
+  bool any = parts.torque.load(config, "torque");
+  any = parts.torqueDerivative.load(config, "torqueDerivative") || any;
+  if(any) { torqueParts(parts); }
+}
+
 void DynamicsConstraint::addToSolverImpl(QPSolver & solver)
 {
+  if(backend_ == QPSolver::Backend::TVM)
+  {
+    // Check the settings of the torque parts before changing the problem
+    auto & tvm_solver = static_cast<TVMQPSolver &>(solver);
+    const auto name = fmt::format("dynamics_{}", solver.robot(robotIndex_).name());
+    if(torqueParts_.torque.enabled)
+    {
+      tvm_solver.constraintRequirements(name + "/torque", torqueParts_.torque.priority, true);
+    }
+    if(torqueParts_.torqueDerivative.enabled)
+    {
+      tvm_solver.constraintRequirements(name + "/torque_derivative", torqueParts_.torqueDerivative.priority, true);
+    }
+  }
   KinematicsConstraint::addToSolverImpl(solver);
   switch(backend_)
   {
     case QPSolver::Backend::Tasks:
+      warnTasksBackendParts("DynamicsConstraint",
+                            !torqueParts_.torque.isDefault() || !torqueParts_.torqueDerivative.isDefault());
       static_cast<tasks::qp::MotionConstr *>(motion_constr_.get())
           ->addToSolver(solver.robots().mbs(), static_cast<TasksQPSolver &>(solver).solver());
       break;
@@ -286,12 +321,17 @@ void DynamicsConstraint::addToSolverImpl(QPSolver & solver)
       const auto dofs = TVMQPSolver::dofNames(robot, true);
       auto & tvm_solver = static_cast<TVMQPSolver &>(solver);
       const auto name = fmt::format("dynamics_{}", robot.name());
-      auto tL = problem.add(tl_lim <= tvm_robot.tau() <= tu_lim, tvm::task_dynamics::None(),
-                            {tvm::requirements::PriorityLevel(0)});
-      constraints_.push_back(tL);
-      tvm_solver.monitorConstraint(name + "/torque", tL, dofs);
+      const auto & torquePart = torqueParts_.torque;
+      const auto & torqueDerivativePart = torqueParts_.torqueDerivative;
+      if(torquePart.enabled)
+      {
+        auto tL = problem.add(tl_lim <= tvm_robot.tau() <= tu_lim, tvm::task_dynamics::None(),
+                              tvm_solver.constraintRequirements(name + "/torque", torquePart.priority, true));
+        constraints_.push_back(tL);
+        tvm_solver.monitorConstraint(name + "/torque", tL, dofs);
+      }
 
-      if(overload_ && activateConstraints_)
+      if(overload_ && activateConstraints_ && torquePart.enabled)
       {
         /* Time-limited bound: s(t) * tl <= tau <= s(t) * tu with s(t) from the I²t budget */
         if(!overload_fn_)
@@ -301,19 +341,25 @@ void DynamicsConstraint::addToSolverImpl(QPSolver & solver)
         }
         if(overload_fn_->size() > 0)
         {
-          auto tO = problem.add(overload_fn_ <= 0., tvm::task_dynamics::None(), {tvm::requirements::PriorityLevel(0)});
+          auto tO =
+              problem.add(overload_fn_ <= 0., tvm::task_dynamics::None(),
+                          tvm_solver.constraintRequirements(name + "/torque_overload", torquePart.priority, true));
           constraints_.push_back(tO);
           tvm_solver.monitorConstraint(name + "/torque_overload", tO);
         }
       }
 
       /** Torque derivative limits */
-      mc_tvm::DerivativeFunctionPtr taud_fn =
-          std::make_shared<mc_tvm::DerivativeFunction>(solver.robot(robotIndex_), solver.dt(), tvm_robot.tau());
-      auto tDL =
-          problem.add(tdl_lim <= taud_fn <= tdu_lim, tvm::task_dynamics::None(), {tvm::requirements::PriorityLevel(0)});
-      constraints_.push_back(tDL);
-      tvm_solver.monitorConstraint(name + "/torque_derivative", tDL, dofs);
+      if(torqueDerivativePart.enabled)
+      {
+        mc_tvm::DerivativeFunctionPtr taud_fn =
+            std::make_shared<mc_tvm::DerivativeFunction>(solver.robot(robotIndex_), solver.dt(), tvm_robot.tau());
+        auto tDL = problem.add(
+            tdl_lim <= taud_fn <= tdu_lim, tvm::task_dynamics::None(),
+            tvm_solver.constraintRequirements(name + "/torque_derivative", torqueDerivativePart.priority, true));
+        constraints_.push_back(tDL);
+        tvm_solver.monitorConstraint(name + "/torque_derivative", tDL, dofs);
+      }
 
       mc_tvm::DynamicFunctionPtr dyn_fn = *static_cast<mc_tvm::DynamicFunctionPtr *>(motion_constr_.get());
       auto dyn = problem.add(dyn_fn == 0., tvm::task_dynamics::None(), {tvm::requirements::PriorityLevel(0)});
@@ -400,18 +446,22 @@ namespace
 mc_solver::ConstraintSetPtr load_kin_constr(mc_solver::QPSolver & solver, const mc_rtc::Configuration & config)
 {
   const auto robotIndex = robotIndexFromConfig(config, solver.robots(), "kinematics");
+  std::shared_ptr<mc_solver::KinematicsConstraint> constr;
   if(config.has("damper"))
   {
-    return std::make_shared<mc_solver::KinematicsConstraint>(solver.robots(), robotIndex, solver.dt(), config("damper"),
-                                                             config("velocityPercent", 0.5));
+    constr = std::make_shared<mc_solver::KinematicsConstraint>(solver.robots(), robotIndex, solver.dt(),
+                                                               config("damper"), config("velocityPercent", 0.5));
   }
   else
   {
-    return std::make_shared<mc_solver::KinematicsConstraint>(solver.robots(), robotIndex, solver.dt());
+    constr = std::make_shared<mc_solver::KinematicsConstraint>(solver.robots(), robotIndex, solver.dt());
   }
+  constr->configure(config);
+  return constr;
 }
 
-mc_solver::ConstraintSetPtr load_dyn_constr(mc_solver::QPSolver & solver, const mc_rtc::Configuration & config)
+static std::shared_ptr<mc_solver::DynamicsConstraint> make_dyn_constr(mc_solver::QPSolver & solver,
+                                                                      const mc_rtc::Configuration & config)
 {
   const auto robotIndex = robotIndexFromConfig(config, solver.robots(), "dynamics");
   if(config.has("torqueOverload"))
@@ -441,6 +491,13 @@ mc_solver::ConstraintSetPtr load_dyn_constr(mc_solver::QPSolver & solver, const 
     return std::make_shared<mc_solver::DynamicsConstraint>(solver.robots(), robotIndex, solver.dt(),
                                                            config("infTorque", false));
   }
+}
+
+mc_solver::ConstraintSetPtr load_dyn_constr(mc_solver::QPSolver & solver, const mc_rtc::Configuration & config)
+{
+  auto constr = make_dyn_constr(solver, config);
+  constr->configure(config);
+  return constr;
 }
 
 static auto kin_registered = mc_solver::ConstraintSetLoader::register_load_function("kinematics", &load_kin_constr);

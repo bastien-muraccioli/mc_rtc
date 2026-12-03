@@ -4,12 +4,14 @@
 
 #pragma once
 
+#include <mc_solver/ConstraintPart.h>
 #include <mc_solver/QPSolver.h>
 
 #include <mc_rtc/clock.h>
 
 #include <tvm/ControlProblem.h>
 #include <tvm/LinearizedControlProblem.h>
+#include <tvm/scheme/HierarchicalLeastSquares.h>
 #include <tvm/scheme/WeightedLeastSquares.h>
 #include <vector>
 
@@ -73,6 +75,60 @@ struct MC_SOLVER_DLLAPI TVMQPSolver final : public QPSolver
 
   /** Access the internal problem */
   inline tvm::LinearizedControlProblem & problem() noexcept { return problem_; }
+
+  /** Resolution scheme of the problem */
+  enum class Scheme
+  {
+    /** Weighted least squares (QP): priority level 0 is hard, the levels >= 1 are scalarized with weights (default) */
+    Weighted,
+    /** Hierarchical least squares (LexLS): every priority level is solved strictly after the previous ones, each one
+     * in the null space of the levels above; inequalities are allowed at every level and no level makes the problem
+     * infeasible (the violation of a level that cannot be satisfied is minimized) */
+    Hierarchical
+  };
+
+  /** Select the resolution scheme (can be changed between two iterations) */
+  void scheme(Scheme s);
+
+  /** Current resolution scheme */
+  inline Scheme scheme() const noexcept { return scheme_; }
+
+  /** Select the resolution scheme from its name: weighted or hierarchical */
+  void scheme(const std::string & name);
+
+  /** Options of the hierarchical solver (LexLS) */
+  struct HierarchicalOptions
+  {
+    /** Start each solve from the active set and solution of the previous one */
+    bool warmStart = true;
+    /** Maximum number of factorizations (active set iterations) of a solve, the solve fails beyond */
+    int maxFactorizations = 200;
+  };
+
+  /** Set the options of the hierarchical solver (takes effect at the next solve) */
+  void hierarchicalOptions(const HierarchicalOptions & options);
+
+  /** Load the options of the hierarchical solver from a configuration: { warm_start: bool, max_factorizations: int }
+   */
+  void hierarchicalOptions(const mc_rtc::Configuration & config);
+
+  /** Options of the hierarchical solver */
+  inline const HierarchicalOptions & hierarchicalOptions() const noexcept { return hlsOptions_; }
+
+  /** Solving requirements of a constraint at the given priority level
+   *
+   * \param name Name of the constraint, for the error messages
+   *
+   * \param priority Priority level (0: highest)
+   *
+   * \param inequality True for an inequality constraint
+   *
+   * \throws if the priority is negative, or for an inequality at a priority > 0 with the weighted scheme (it only
+   * supports equalities at levels > 0, use the hierarchical scheme)
+   */
+  tvm::requirements::SolvingRequirements constraintRequirements(const std::string & name,
+                                                                int priority,
+                                                                bool inequality) const;
 
   /** Register a constraint (or task) of the problem for monitoring
    *
@@ -150,6 +206,14 @@ private:
   tvm::LinearizedControlProblem problem_;
   /** Solver scheme */
   tvm::scheme::WeightedLeastSquares solver_;
+  /** Hierarchical scheme (created on demand) */
+  std::unique_ptr<tvm::scheme::HierarchicalLeastSquares> hlsSolver_;
+  Scheme scheme_ = Scheme::Weighted;
+  /** Options of the hierarchical scheme */
+  HierarchicalOptions hlsOptions_;
+  /** (Re)create the hierarchical scheme with the current options */
+  void makeHierarchicalSolver();
+
   /** Monitored constraints */
   struct MonitoredConstraint
   {

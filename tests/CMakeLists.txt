@@ -106,6 +106,7 @@ mc_rtc_test(testRobotModule_visual mc_rbdyn)
 mc_rtc_test(testCanonicalRobot mc_rbdyn)
 mc_rtc_test(testSolverBackend mc_tasks)
 mc_rtc_test(testConstraintsMonitoring mc_tasks)
+mc_rtc_test(testConstraintsPriority mc_tasks)
 
 # ######################################################################################
 # -- FSM related tests -- #

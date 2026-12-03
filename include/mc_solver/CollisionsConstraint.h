@@ -128,6 +128,22 @@ public:
    */
   inline void automaticMonitor(bool a) noexcept { autoMonitor_ = a; }
 
+  /** Priority level of the collision constraints in the problem (TVM backend only, default: 0)
+   *
+   * A priority > 0 requires the hierarchical scheme of the TVM solver (see TVMQPSolver::Scheme), it is ignored with
+   * the Tasks backend
+   */
+  inline int priority() const noexcept { return priority_; }
+
+  /** Set the priority level of the collision constraints (TVM backend only)
+   *
+   * Only the collisions added to the solver after this call are affected, it should be called before the constraint
+   * is added to the solver
+   *
+   * \throws if the priority is negative
+   */
+  void priority(int priority);
+
   void addToSolverImpl(QPSolver & solver) override;
 
   void update(QPSolver & solver) override;
@@ -172,6 +188,8 @@ private:
 
   /* Internal management for collision display */
   bool autoMonitor_ = true;
+  /* Priority level of the collision constraints (TVM backend only) */
+  int priority_ = 0;
   bool logCollisions_ = true;
   std::unordered_set<int> monitored_;
   std::shared_ptr<mc_rtc::gui::StateBuilder> gui_;

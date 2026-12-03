@@ -5,6 +5,7 @@
 #pragma once
 
 #include <mc_rbdyn/Robots.h>
+#include <mc_solver/ConstraintPart.h>
 #include <mc_solver/ConstraintSet.h>
 
 #include <mc_rtc/void_ptr.h>
@@ -61,7 +62,42 @@ public:
                        double velocityPercent = 0.5,
                        bool activateConstraints = true);
 
+  /** Parts of the constraint that can be disabled or given a priority level (TVM backend only, see ConstraintPart) */
+  struct Parts
+  {
+    /** Joint position limits (velocity damper) */
+    ConstraintPart position;
+    /** Joint velocity limits */
+    ConstraintPart velocity;
+    /** Joint acceleration limits */
+    ConstraintPart acceleration;
+    /** Joint jerk limits */
+    ConstraintPart jerk;
+  };
+
+  /** Parts of the constraint */
+  inline const Parts & parts() const noexcept { return parts_; }
+
+  /** Set the parts of the constraint
+   *
+   * Takes effect when the constraint is added to the solver: set them before adding it (or remove and add it again).
+   * The mimic joints constraints always stay at priority level 0.
+   */
+  void parts(const Parts & parts);
+
+  /** Load the optional settings of the constraint (TVM backend only) from a configuration: the parts position,
+   * velocity, acceleration and jerk, each either a boolean (enabled) or an object { enabled: bool, priority: int }
+   *
+   * With the Tasks backend, these settings are ignored with a warning.
+   */
+  virtual void configure(const mc_rtc::Configuration & config);
+
 protected:
+  Parts parts_;
+  /** Warn (once) that the parts settings are ignored with the Tasks backend */
+  void warnTasksBackendParts(const char * name, bool nonDefault);
+  bool tasksBackendWarned_ = false;
+
   /** Implementation of mc_solver::ConstraintSet::addToSolver */
   void addToSolverImpl(mc_solver::QPSolver & solver) override;
   /** Implementation of mc_solver::ConstraintSet::removeFromSolver */

@@ -98,6 +98,21 @@ public:
   /** Get task's weight */
   double weight() const;
 
+  /*! \brief Set the priority level of the task in the problem (TVM backend only, default: 1)
+   *
+   * Level 0 holds the hard constraints. With the weighted scheme of the TVM solver the levels >= 1 are approximated
+   * with weights, with the hierarchical scheme (see mc_solver::TVMQPSolver::Scheme) every level is solved in the
+   * null-space of the levels above. The weight is used between the tasks of the same level.
+   *
+   * The priority of a task already in the solver is applied the next time the task is added to the solver.
+   *
+   * \throws if the priority is negative
+   */
+  void priority(int p);
+
+  /*! \brief Returns the priority level of the task (TVM backend only) */
+  int priority() const;
+
   /** True if the task is in the solver */
   bool inSolver() const;
 

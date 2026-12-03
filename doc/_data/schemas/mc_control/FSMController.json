@@ -79,6 +79,29 @@
       "type": "object",
       "description": "Options of the QP solver",
       "properties": {
+        "scheme": {
+          "type": "string",
+          "enum": ["weighted", "hierarchical"],
+          "default": "weighted",
+          "description": "Resolution scheme of the problem (TVM backend only). weighted: level 0 is solved as hard constraints and the levels >= 1 are approximated with weights (equality constraints only). hierarchical: every level is solved in the null-space of the levels above (requires TVM with LexLS), inequality constraints can have any priority"
+        },
+        "lexls": {
+          "type": "object",
+          "description": "Options of the hierarchical scheme solver (LexLS, TVM backend only)",
+          "properties": {
+            "warm_start": {
+              "type": "boolean",
+              "default": true,
+              "description": "Start each solve from the active set and solution of the previous one. Without it every solve rebuilds its active set, which can take many iterations when many inequalities are active (walking)"
+            },
+            "max_factorizations": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 200,
+              "description": "Maximum number of factorizations (active set iterations) of a solve, the solve fails beyond"
+            }
+          }
+        },
         "monitor_constraints": {
           "type": "object",
           "description": "Status of the constraints after each solve (TVM backend only): active rows (at one of their bounds) and violation of every row of the monitored constraints (kinematics, dynamics, collisions, contacts...)",

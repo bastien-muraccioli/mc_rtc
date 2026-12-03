@@ -45,6 +45,8 @@ struct TVMCollisionConstraint
   std::vector<CollisionData> data_;
   /** Solver this has been added to */
   mc_solver::TVMQPSolver * solver;
+  /** Priority level of the collisions in the problem */
+  int priority = 0;
 
   auto getData(const mc_rbdyn::Collision & col)
   {
@@ -123,7 +125,7 @@ struct TVMCollisionConstraint
                                                                  mc_solver::CollisionsConstraint::defaultDampingOffset,
                                                                  col.overDamping, col.lambda},
                                                                 tvm::constant::big_number),
-                             {tvm::requirements::PriorityLevel(0)});
+                             solver.constraintRequirements(data.name, priority, true));
     solver.monitorConstraint(data.name, data.task);
   }
 };
@@ -179,6 +181,34 @@ CollisionsConstraint::CollisionsConstraint(const mc_rbdyn::Robots & robots,
                                            double timeStep)
 : constraint_(make_constraint(backend_, robots, timeStep)), r1Index(r1Index), r2Index(r2Index), collId(0), collIdDict()
 {
+}
+
+void CollisionsConstraint::priority(int priority)
+{
+  if(priority < 0)
+  {
+    mc_rtc::log::error_and_throw("[CollisionsConstraint] The priority must be >= 0 (got {})", priority);
+  }
+  if(inSolver_)
+  {
+    mc_rtc::log::warning("[CollisionsConstraint] Priority changed while the constraint is in the solver, only the "
+                         "collisions added from now on use the new priority");
+  }
+  priority_ = priority;
+  switch(backend_)
+  {
+    case QPSolver::Backend::Tasks:
+      if(priority != 0)
+      {
+        mc_rtc::log::warning("[CollisionsConstraint] The priority is only supported with the TVM backend, ignored");
+      }
+      break;
+    case QPSolver::Backend::TVM:
+      tvm_constraint(constraint_)->priority = priority;
+      break;
+    default:
+      break;
+  }
 }
 
 bool CollisionsConstraint::removeCollision(QPSolver & solver, const std::string & b1Name, const std::string & b2Name)
@@ -792,6 +822,7 @@ static auto registered = mc_solver::ConstraintSetLoader::register_load_function(
           solver.robots(), robotIndexFromConfig(config, solver.robots(), "collision", false, "r1Index", "r1", ""),
           robotIndexFromConfig(config, solver.robots(), "collision", false, "r2Index", "r2", ""), solver.dt());
       ret->automaticMonitor(config("automaticMonitor", true));
+      if(config.has("priority")) { ret->priority(config("priority")); }
       if(ret->r1Index == ret->r2Index)
       {
         if(config("useCommon", false))

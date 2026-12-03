@@ -9,7 +9,11 @@
       "type": "object",
       "properties":
       {
-        "type": { "const": "kinematics" }
+        "type": { "const": "kinematics" },
+        "position": { "$ref": "../common/ConstraintPart.json", "description": "Joint position limits (TVM backend only)" },
+        "velocity": { "$ref": "../common/ConstraintPart.json", "description": "Joint velocity limits (TVM backend only)" },
+        "acceleration": { "$ref": "../common/ConstraintPart.json", "description": "Joint acceleration limits, if the robot has some (TVM backend only)" },
+        "jerk": { "$ref": "../common/ConstraintPart.json", "description": "Joint jerk limits, if the robot has some (TVM backend only)" }
       }
     }
   ]

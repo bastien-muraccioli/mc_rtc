@@ -77,6 +77,22 @@ public:
   /** True if the geometric contact constraint is a task (weight() > 0) */
   bool soft() const noexcept { return weight_ > 0; }
 
+  /** Priority level of the geometric contact constraint in the problem (TVM backend only)
+   *
+   * Default: 0 for a hard constraint, 1 for a soft constraint (weight() > 0). The friction cones of the contact forces
+   * always stay at level 0
+   */
+  int priority() const noexcept { return priority_ >= 0 ? priority_ : (soft() ? 1 : 0); }
+
+  /** Set the priority level of the geometric contact constraint (TVM backend only)
+   *
+   * Only the contacts added to the solver after this call are affected, it should be called before the constraint is
+   * added to the solver. With the weighted scheme of the TVM solver, the weight() is used for the levels >= 1
+   *
+   * \throws if the priority is negative
+   */
+  void priority(int priority);
+
 private:
   /** Holds the contact constraint implementation
    *
@@ -88,6 +104,8 @@ private:
   mc_rtc::void_ptr constraint_;
   ContactType contactType_;
   double weight_ = 0.0;
+  /** Priority level, < 0: default (see priority()) */
+  int priority_ = -1;
 };
 
 } // namespace mc_solver

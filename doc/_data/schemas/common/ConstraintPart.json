@@ -1,0 +1,15 @@
+{
+  "description": "Part of a constraint set (TVM backend only): either a boolean (the part is enabled) or an object. A priority > 0 for an inequality part requires the hierarchical scheme of the solver (solver: {scheme: hierarchical})",
+  "oneOf":
+  [
+    { "type": "boolean" },
+    {
+      "type": "object",
+      "properties":
+      {
+        "enabled": { "type": "boolean", "default": true, "description": "If false, the part is not added to the problem" },
+        "priority": { "type": "integer", "minimum": 0, "default": 0, "description": "Priority level of the part in the problem (0: hard constraint)" }
+      }
+    }
+  ]
+}

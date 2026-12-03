@@ -109,9 +109,7 @@ TorqueTask::TorqueTask(const mc_solver::QPSolver & solver,
 }
 
 void TorqueTask::reset()
-{
-  torqueTarget(robots_.robot(rIndex_).mbc().jointTorque);
-}
+{ torqueTarget(robots_.robot(rIndex_).mbc().jointTorque); }
 
 void TorqueTask::load(mc_solver::QPSolver & solver, const mc_rtc::Configuration & config)
 {
@@ -121,6 +119,7 @@ void TorqueTask::load(mc_solver::QPSolver & solver, const mc_rtc::Configuration 
     this->target(static_cast<const std::map<std::string, std::vector<double>> &>(config("target")));
   }
   if(config.has("weight")) { this->weight(config("weight")); }
+  if(config.has("priority")) { this->priority(config("priority")); }
   if(config.has("jointWeights")) { this->jointWeights(config("jointWeights")); }
 }
 
@@ -200,9 +199,7 @@ void TorqueTask::selectUnactiveJoints(mc_solver::QPSolver &,
 }
 
 void TorqueTask::resetJointsSelector(mc_solver::QPSolver & solver)
-{
-  selectUnactiveJoints(solver, {});
-}
+{ selectUnactiveJoints(solver, {}); }
 
 Eigen::VectorXd TorqueTask::eval() const
 {
@@ -226,9 +223,7 @@ Eigen::VectorXd TorqueTask::eval() const
 }
 
 Eigen::VectorXd TorqueTask::speed() const
-{
-  return speed_;
-}
+{ return speed_; }
 
 void TorqueTask::addToSolver(mc_solver::QPSolver & solver)
 {
@@ -309,9 +304,7 @@ void TorqueTask::torqueTarget(const std::vector<std::vector<double>> & tau)
 }
 
 std::vector<std::vector<double>> TorqueTask::torqueTarget() const
-{
-  return torque_;
-}
+{ return torque_; }
 
 void TorqueTask::weight(double w)
 {
@@ -328,6 +321,29 @@ void TorqueTask::weight(double w)
   }
 }
 
+void TorqueTask::priority(int p)
+{
+  switch(backend_)
+  {
+    case Backend::TVM:
+      tvm_error(pt_)->priority(p);
+      break;
+    default:
+      if(p < 0) { mc_rtc::log::error_and_throw("[{}] The priority must be >= 0 (got {})", name_, p); }
+      if(p != 1)
+      {
+        mc_rtc::log::warning("[{}] The task priority is only supported with the TVM backend, ignored", name_);
+      }
+      break;
+  }
+}
+
+int TorqueTask::priority() const
+{
+  if(backend_ == Backend::TVM) { return tvm_error(pt_)->priority(); }
+  return 1;
+}
+
 double TorqueTask::weight() const
 {
   switch(backend_)
@@ -342,9 +358,7 @@ double TorqueTask::weight() const
 }
 
 bool TorqueTask::inSolver() const
-{
-  return inSolver_;
-}
+{ return inSolver_; }
 
 void TorqueTask::setCompensateExternalForces(bool compensate)
 {

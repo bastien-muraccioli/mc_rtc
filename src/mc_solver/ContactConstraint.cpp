@@ -61,6 +61,22 @@ ContactConstraint::ContactConstraint(double timeStep, ContactType contactType, d
   }
 }
 
+void ContactConstraint::priority(int priority)
+{
+  if(priority < 0) { mc_rtc::log::error_and_throw("[ContactConstraint] The priority must be >= 0 (got {})", priority); }
+  if(backend_ != QPSolver::Backend::TVM)
+  {
+    mc_rtc::log::warning("[ContactConstraint] The priority is only supported with the TVM backend, ignored");
+    return;
+  }
+  if(inSolver_)
+  {
+    mc_rtc::log::warning("[ContactConstraint] Priority changed while the constraint is in the solver, only the "
+                         "contacts added from now on use the new priority");
+  }
+  priority_ = priority;
+}
+
 void ContactConstraint::addToSolverImpl(QPSolver & solver)
 {
   switch(backend_)
@@ -119,6 +135,8 @@ static auto registered = mc_solver::ConstraintSetLoader::register_load_function(
         mc_rtc::log::error("Stored contact type for contact constraint not recognized, default to velocity");
         mc_rtc::log::warning("(Read: {}, expect one of: acceleration, velocity, position)", cTypeStr);
       }
-      return std::make_shared<mc_solver::ContactConstraint>(solver.dt(), cType, config("weight", 0.0));
+      auto ret = std::make_shared<mc_solver::ContactConstraint>(solver.dt(), cType, config("weight", 0.0));
+      if(config.has("priority")) { ret->priority(config("priority")); }
+      return ret;
     });
 } // namespace

@@ -131,6 +131,7 @@ void PostureTask::load(mc_solver::QPSolver & solver, const mc_rtc::Configuration
   if(config.has("target")) { this->target(config("target")); }
   if(config.has("stiffness")) { this->stiffness(config("stiffness")); }
   if(config.has("weight")) { this->weight(config("weight")); }
+  if(config.has("priority")) { this->priority(config("priority")); }
   if(config.has("jointWeights")) { this->jointWeights(config("jointWeights")); }
 }
 
@@ -449,6 +450,29 @@ void PostureTask::weight(double w)
     default:
       break;
   }
+}
+
+void PostureTask::priority(int p)
+{
+  switch(backend_)
+  {
+    case Backend::TVM:
+      tvm_error(pt_)->priority(p);
+      break;
+    default:
+      if(p < 0) { mc_rtc::log::error_and_throw("[{}] The priority must be >= 0 (got {})", name_, p); }
+      if(p != 1)
+      {
+        mc_rtc::log::warning("[{}] The task priority is only supported with the TVM backend, ignored", name_);
+      }
+      break;
+  }
+}
+
+int PostureTask::priority() const
+{
+  if(backend_ == Backend::TVM) { return tvm_error(pt_)->priority(); }
+  return 1;
 }
 
 double PostureTask::weight() const

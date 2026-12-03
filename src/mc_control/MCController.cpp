@@ -133,6 +133,28 @@ MCController::MCController(const std::vector<std::shared_ptr<mc_rbdyn::RobotModu
   /* Solver options */
   if(auto solver_config = config.find("solver"))
   {
+    if(auto lexls = solver_config->find("lexls"))
+    {
+      if(qpsolver->backend() == Backend::TVM)
+      {
+        mc_solver::TVMQPSolver::from_solver(*qpsolver).hierarchicalOptions(*lexls);
+      }
+      else
+      {
+        mc_rtc::log::warning("[MCController] solver: lexls is only supported with the TVM backend, ignored");
+      }
+    }
+    if(auto scheme = solver_config->find("scheme"))
+    {
+      if(qpsolver->backend() == Backend::TVM)
+      {
+        mc_solver::TVMQPSolver::from_solver(*qpsolver).scheme(scheme->operator std::string());
+      }
+      else
+      {
+        mc_rtc::log::warning("[MCController] solver: scheme is only supported with the TVM backend, ignored");
+      }
+    }
     if(auto monitor = solver_config->find("monitor_constraints"))
     {
       if(qpsolver->backend() == Backend::TVM)

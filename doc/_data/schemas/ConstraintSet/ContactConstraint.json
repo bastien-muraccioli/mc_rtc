@@ -9,6 +9,18 @@
       "description": "Defaults to velocity if absent",
       "type": "string",
       "enum": ["acceleration", "velocity", "position"]
+    },
+    "weight":
+    {
+      "type": "number",
+      "default": 0,
+      "description": "If strictly positive, the geometric contact constraint is a task of this weight instead of a hard constraint (TVM backend only). The friction cones stay hard constraints"
+    },
+    "priority":
+    {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Priority level of the geometric contact constraint in the problem (TVM backend only). Defaults to 0 for a hard constraint, 1 if weight is strictly positive. The friction cones stay at level 0"
     }
   },
   "required": ["type"]

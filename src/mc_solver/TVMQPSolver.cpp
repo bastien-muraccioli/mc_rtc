@@ -17,6 +17,10 @@
 #include <mc_rtc/gui/Table.h>
 
 #include <tvm/solver/defaultLeastSquareSolver.h>
+#include <tvm/supported_solvers.h>
+#ifdef TVM_USE_LEXLS
+#  include <tvm/solver/LexLSHierarchicalLeastSquareSolver.h>
+#endif
 #include <tvm/task_dynamics/ProportionalDerivative.h>
 #include <vector>
 
@@ -41,6 +45,78 @@ TVMQPSolver::TVMQPSolver(mc_rbdyn::RobotsPtr robots, double dt)
 }
 
 TVMQPSolver::TVMQPSolver(double dt) : QPSolver(dt, Backend::TVM), solver_(tvm::solver::DefaultLSSolverOptions{}) {}
+
+void TVMQPSolver::scheme(Scheme s)
+{
+  if(s == Scheme::Weighted && scheme_ != Scheme::Weighted)
+  {
+    for(const auto & c : problem_.constraints())
+    {
+      if(!c.constraint->isEquality() && c.requirements->priorityLevel().value() > 0)
+      {
+        mc_rtc::log::error_and_throw("[TVMQPSolver] Cannot use the weighted scheme: the problem has inequality "
+                                     "constraints at a priority > 0, which only the hierarchical scheme supports");
+      }
+    }
+  }
+  if(s == Scheme::Hierarchical && !hlsSolver_) { makeHierarchicalSolver(); }
+  scheme_ = s;
+}
+
+void TVMQPSolver::makeHierarchicalSolver()
+{
+#ifdef TVM_USE_LEXLS
+  tvm::solver::LexLSHLSSolverOptions options;
+  options.warmStart(hlsOptions_.warmStart);
+  options.max_number_of_factorizations(static_cast<LexLS::Index>(hlsOptions_.maxFactorizations));
+  hlsSolver_ = std::make_unique<tvm::scheme::HierarchicalLeastSquares>(options);
+#else
+  mc_rtc::log::error_and_throw("[TVMQPSolver] The hierarchical scheme needs TVM built with LexLS (TVM_WITH_LEXLS)");
+#endif
+}
+
+void TVMQPSolver::hierarchicalOptions(const HierarchicalOptions & options)
+{
+  if(options.maxFactorizations <= 0)
+  {
+    mc_rtc::log::error_and_throw("[TVMQPSolver] max_factorizations must be > 0 (got {})", options.maxFactorizations);
+  }
+  hlsOptions_ = options;
+  // The computation data of the problem is created with the solver: a new scheme rebuilds it at the next solve
+  if(hlsSolver_) { makeHierarchicalSolver(); }
+}
+
+void TVMQPSolver::hierarchicalOptions(const mc_rtc::Configuration & config)
+{
+  auto options = hlsOptions_;
+  config("warm_start", options.warmStart);
+  config("max_factorizations", options.maxFactorizations);
+  hierarchicalOptions(options);
+}
+
+void TVMQPSolver::scheme(const std::string & name)
+{
+  if(name == "weighted") { scheme(Scheme::Weighted); }
+  else if(name == "hierarchical") { scheme(Scheme::Hierarchical); }
+  else
+  {
+    mc_rtc::log::error_and_throw("[TVMQPSolver] Unknown scheme {}, expected weighted or hierarchical", name);
+  }
+}
+
+tvm::requirements::SolvingRequirements TVMQPSolver::constraintRequirements(const std::string & name,
+                                                                           int priority,
+                                                                           bool inequality) const
+{
+  if(priority < 0) { mc_rtc::log::error_and_throw("[TVMQPSolver] {}: priority must be >= 0, got {}", name, priority); }
+  if(inequality && priority > 0 && scheme_ == Scheme::Weighted)
+  {
+    mc_rtc::log::error_and_throw("[TVMQPSolver] {}: an inequality constraint can only have a priority > 0 (got {}) "
+                                 "with the hierarchical scheme (solver: {{scheme: hierarchical}})",
+                                 name, priority);
+  }
+  return {tvm::requirements::PriorityLevel(priority)};
+}
 
 std::string ConstraintStatus::activeRows() const
 {
@@ -357,7 +433,7 @@ bool TVMQPSolver::runCommon()
     t->incrementIterInSolver();
   }
   auto start_t = mc_rtc::clock::now();
-  auto r = solver_.solve(problem_);
+  auto r = scheme_ == Scheme::Hierarchical ? hlsSolver_->solve(problem_) : solver_.solve(problem_);
   solve_dt_ = mc_rtc::clock::now() - start_t;
   if(r && monitoringConstraints()) { updateConstraintsStatus(); }
   return r;
@@ -805,12 +881,14 @@ auto TVMQPSolver::addVirtualContactImpl(const mc_rbdyn::Contact & contact) -> st
       if(auto contactConstraint = dynamic_cast<mc_solver::ContactConstraint *>(constraint))
       {
         auto contactType = contactConstraint->contactType();
-        // Hard constraint, or a task solved with the other tasks when the contact constraint has a weight
+        // Hard constraint (level 0 by default), or a task solved with the other tasks (level 1 by default) when the
+        // contact constraint has a weight
+        const int priority = contactConstraint->priority();
         tvm::requirements::SolvingRequirements reqs =
             contactConstraint->soft()
-                ? tvm::requirements::SolvingRequirements{tvm::requirements::PriorityLevel(1),
+                ? tvm::requirements::SolvingRequirements{tvm::requirements::PriorityLevel(priority),
                                                          tvm::requirements::Weight(contactConstraint->weight())}
-                : tvm::requirements::SolvingRequirements{tvm::requirements::PriorityLevel(0)};
+                : tvm::requirements::SolvingRequirements{tvm::requirements::PriorityLevel(priority)};
 
         // Add geometric constraint according to the type of the solver contact constraint
         switch(contactType)

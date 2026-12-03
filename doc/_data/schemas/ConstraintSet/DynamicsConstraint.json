@@ -14,7 +14,13 @@
         {
           "type": "boolean",
           "default": "false"
-        }
+        },
+        "position": { "$ref": "../common/ConstraintPart.json", "description": "Joint position limits (TVM backend only)" },
+        "velocity": { "$ref": "../common/ConstraintPart.json", "description": "Joint velocity limits (TVM backend only)" },
+        "acceleration": { "$ref": "../common/ConstraintPart.json", "description": "Joint acceleration limits, if the robot has some (TVM backend only)" },
+        "jerk": { "$ref": "../common/ConstraintPart.json", "description": "Joint jerk limits, if the robot has some (TVM backend only)" },
+        "torque": { "$ref": "../common/ConstraintPart.json", "description": "Joint torque limits (TVM backend only). The equation of motion always stays at level 0" },
+        "torqueDerivative": { "$ref": "../common/ConstraintPart.json", "description": "Joint torque derivative limits, if the robot has some (TVM backend only)" }
       }
     }
   ]

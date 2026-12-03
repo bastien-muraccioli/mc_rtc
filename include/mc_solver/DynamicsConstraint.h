@@ -195,6 +195,28 @@ public:
   /** Whether this constraint evaluates the equation of motion on the real robot (TVM backend only) */
   inline bool real() const noexcept { return real_; }
 
+  /** Parts of the dynamics constraint that can be disabled or given a priority level (TVM backend only, see
+   * ConstraintPart), in addition to the kinematics parts (see KinematicsConstraint::parts). The equation of motion
+   * itself always stays at priority level 0.
+   */
+  struct TorqueParts
+  {
+    /** Joint torque limits (and the torque overload limits if used) */
+    ConstraintPart torque;
+    /** Joint torque derivative limits */
+    ConstraintPart torqueDerivative;
+  };
+
+  /** Torque parts of the constraint */
+  inline const TorqueParts & torqueParts() const noexcept { return torqueParts_; }
+
+  /** Set the torque parts of the constraint, takes effect when the constraint is added to the solver */
+  void torqueParts(const TorqueParts & parts);
+
+  /** Load the optional settings (TVM backend only): the kinematics parts (see KinematicsConstraint::configure) and the
+   * parts torque and torqueDerivative, each either a boolean (enabled) or an object { enabled: bool, priority: int } */
+  void configure(const mc_rtc::Configuration & config) override;
+
 protected:
   /** Holds the motion constraint implementation
    *
@@ -214,6 +236,8 @@ protected:
   std::optional<TorqueOverloadLimits> overload_;
   /** Overload function (TVM backend), created on the first addToSolver and kept so the budget survives re-adds */
   mc_tvm::TorqueOverloadFunctionPtr overload_fn_;
+  /** Torque parts */
+  TorqueParts torqueParts_;
 
 private:
   void addLogging(QPSolver & solver);
