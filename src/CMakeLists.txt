@@ -297,6 +297,8 @@ set(mc_tvm_HDR
     ${mc_tvm_HDR_DIR}/CoM.h
     ${mc_tvm_HDR_DIR}/CoMFunction.h
     ${mc_tvm_HDR_DIR}/CoMInConvexFunction.h
+    ${mc_tvm_HDR_DIR}/DCMBarrierFunction.h
+    ${mc_tvm_HDR_DIR}/TorqueDCMBarrierFunction.h
     ${mc_tvm_HDR_DIR}/CompoundJointFunction.h
     ${mc_tvm_HDR_DIR}/ContactFunction.h
     ${mc_tvm_HDR_DIR}/Convex.h
@@ -328,6 +330,8 @@ set(mc_tvm_SRC
     mc_tvm/CoM.cpp
     mc_tvm/CoMFunction.cpp
     mc_tvm/CoMInConvexFunction.cpp
+    mc_tvm/DCMBarrierFunction.cpp
+    mc_tvm/TorqueDCMBarrierFunction.cpp
     mc_tvm/CompoundJointFunction.cpp
     mc_tvm/ContactFunction.cpp
     mc_tvm/Convex.cpp
@@ -448,6 +452,7 @@ set(mc_solver_SRC
     mc_solver/BoundedSpeedConstr.cpp
     mc_solver/CollisionsConstraint.cpp
     mc_solver/CoMIncPlaneConstr.cpp
+    mc_solver/DCMBarrierConstraint.cpp
     mc_solver/ConstraintSet.cpp
     mc_solver/CompoundJointConstraint.cpp
     mc_solver/ConstraintSetLoader.cpp
@@ -472,6 +477,7 @@ set(mc_solver_HDR
     ../include/mc_solver/BoundedSpeedConstr.h
     ../include/mc_solver/CollisionsConstraint.h
     ../include/mc_solver/CoMIncPlaneConstr.h
+    ../include/mc_solver/DCMBarrierConstraint.h
     ../include/mc_solver/CompoundJointConstraint.h
     ../include/mc_solver/ConstraintSet.h
     ../include/mc_solver/ContactConstraint.h
