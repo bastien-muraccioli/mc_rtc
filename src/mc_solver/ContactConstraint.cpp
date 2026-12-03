@@ -48,6 +48,19 @@ ContactConstraint::ContactConstraint(double timeStep, ContactType contactType)
 {
 }
 
+ContactConstraint::ContactConstraint(double timeStep, ContactType contactType, double weight)
+: ContactConstraint(timeStep, contactType)
+{
+  weight_ = weight;
+  if(weight_ > 0 && backend_ != QPSolver::Backend::TVM)
+  {
+    mc_rtc::log::warning("[ContactConstraint] A soft contact constraint (weight {}) is only supported by the TVM "
+                         "backend, using a hard constraint",
+                         weight_);
+    weight_ = 0.0;
+  }
+}
+
 void ContactConstraint::addToSolverImpl(QPSolver & solver)
 {
   switch(backend_)
@@ -106,6 +119,6 @@ static auto registered = mc_solver::ConstraintSetLoader::register_load_function(
         mc_rtc::log::error("Stored contact type for contact constraint not recognized, default to velocity");
         mc_rtc::log::warning("(Read: {}, expect one of: acceleration, velocity, position)", cTypeStr);
       }
-      return std::make_shared<mc_solver::ContactConstraint>(solver.dt(), cType);
+      return std::make_shared<mc_solver::ContactConstraint>(solver.dt(), cType, config("weight", 0.0));
     });
 } // namespace

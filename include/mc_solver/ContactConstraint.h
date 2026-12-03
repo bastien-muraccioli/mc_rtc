@@ -43,6 +43,19 @@ public:
    */
   ContactConstraint(double timeStep, ContactType contactType = ContactType::Velocity);
 
+  /** Constructor with a soft geometric contact constraint (TVM backend only)
+   *
+   * \param timeStep Solver timestep
+   *
+   * \param contactType Enable different geometric constraint
+   *
+   * \param weight If strictly positive, the geometric contact constraint of every contact (zero relative
+   * acceleration/velocity/position of the contact frames) is a task of this weight, solved in the least-squares sense
+   * with the other tasks, instead of a hard constraint. The friction cones of the contact forces stay hard
+   * constraints. Zero or negative: hard constraint (default)
+   */
+  ContactConstraint(double timeStep, ContactType contactType, double weight);
+
   /** Implementation of mc_solver::ConstraintSet::addToSolver */
   void addToSolverImpl(QPSolver & solver) override;
 
@@ -58,6 +71,12 @@ public:
   /** Returns the contact type for this constraint */
   ContactType contactType() const noexcept { return contactType_; }
 
+  /** Weight of the geometric contact constraint (TVM backend), hard constraint if not strictly positive */
+  double weight() const noexcept { return weight_; }
+
+  /** True if the geometric contact constraint is a task (weight() > 0) */
+  bool soft() const noexcept { return weight_ > 0; }
+
 private:
   /** Holds the contact constraint implementation
    *
@@ -68,6 +87,7 @@ private:
    */
   mc_rtc::void_ptr constraint_;
   ContactType contactType_;
+  double weight_ = 0.0;
 };
 
 } // namespace mc_solver
