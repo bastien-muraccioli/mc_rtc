@@ -13,39 +13,29 @@
 
 namespace mc_tasks
 {
-/*! \brief Operational Space Controller (OSC) task.
+/*! \brief Operational space control of a frame (Khatib 1987), in torque control.
  *
- * The OperationalSpaceTask computes desired wrench based on the Operational Space Formulation developed by Oussama
- * Khatib (1987) It delegates the resolution of joint accelerations to the WrenchTask, which computes accelerations that
- * best match the desired wrench while respecting controller constraints.
- *
- * The commanded wrench is computed as:
+ * The task computes the operational space wrench (Handbook of Robotics, Eqs. 7.15 and 26.3)
  *
  *   \f[
- *     F = Λ(q)\ddot{x} + μ(q, \dot{q}​) + p(q) - F_{ext}
+ *     F = \Lambda(q)\,[\ddot{x}_{ff} + K_p (x_d - x) + K_d (\dot{x}_d - \dot{x})] + \mu(q,\dot{q}) + p(q)
+ *         + F_i + \bar{J}^T (\tau_{ff} - \tau_{ext})
  *   \f]
  *
- * This task provides interfaces to set the desired acceleration \f$\ddot{x}\f$ using a customizable PD control law, as
- * well as Integral control and feedforward terms:
+ * and passes it to the WrenchTask, which enforces \f$\bar{J}^T \tau = F\f$ with the dynamically consistent inverse
+ * \f$\bar{J}^T = \Lambda J M^{-1}\f$. Without contact, the closed loop is
+ * \f$\ddot{e} + K_d \dot{e} + K_p e = 0\f$ (unit-mass decoupled dynamics); with an external wrench \f$h_e\f$ it is an
+ * impedance of inertia \f$\Lambda\f$, damping \f$\Lambda K_d\f$ and stiffness \f$\Lambda K_p\f$.
  *
- *   \f[
- *     \ddot{x} = K_p (x_d - x) + K_d (\dot{x}_d - \dot{x})
- *          + K_i \int (x_d - x)\,dt
- *          + \ddot{x}_{ff}
- *   \f]
+ * - \f$\mu + p = \bar{J}^T C - \Lambda \dot{J}\dot{q}\f$ (C includes gravity) is added when gravity compensation is
+ *   enabled,
+ * - \f$F_i = \mathrm{sat}(K_i \int (x_d - x)\,dt)\f$ is an optional integral wrench with anti-windup,
+ * - \f$\tau_{ff}\f$ (actuated joints) and \f$\tau_{ext}\f$ (estimated external torques, with the dynamics convention
+ *   \f$M\ddot{q} + C = \tau + \tau_{ext}\f$) are optional joint torques mapped through \f$\bar{J}^T\f$.
  *
- * where:
- *  - \f$K_i \int (x_d - x) dt\f$ is an optional integral term (with anti-windup),
- *  - \f$\ddot{x}_{ff}\f$ are feedforward accelerations,
- *  - \f$F_{ext}\f$ compensates external disturbances,
- *   - \f$μ(q, \dot{q}​) + p(q)\f$ is the Coriolis and gravity compensation in Cartesian space.
- *
- * By default, \f$K_i = 0\f$ and all additional wrench components are zero.
- *
- * By default, the desired position is the current cartesian configuration
- * (\f$x_d = x\f$) and the desired velocity to zero (\f$\dot{x}_d = 0\f$).
- *
- * Cartesian position, velocity and Jacobian are expressed in the world frame.
+ * Gains are vectors ordered as sva motion vectors: [Rx, Ry, Rz, Tx, Ty, Tz], in 1/s^2 (Kp) and 1/s (Kd).
+ * By default \f$x_d = x\f$, \f$\dot{x}_d = 0\f$, \f$K_i = 0\f$ and all additional terms are zero.
+ * Errors, velocities and wrenches are expressed in the world orientation at the frame origin.
  */
 struct MC_TASKS_DLLAPI OperationalSpaceTask : public WrenchTask
 {
@@ -56,9 +46,14 @@ public:
    *
    * \param frame Frame controlled by this task
    *
+   * \param stiffness Task stiffness Kp (1/s^2), damping is set to 2 sqrt(Kp)
+   *
    * \param weight Task weight
    */
-  OperationalSpaceTask(const mc_solver::QPSolver & solver, const mc_rbdyn::RobotFrame & frame, double weight = 500.0);
+  OperationalSpaceTask(const mc_solver::QPSolver & solver,
+                       const mc_rbdyn::RobotFrame & frame,
+                       double stiffness = 100.0,
+                       double weight = 500.0);
 
   /*! \brief Constructor
    *
@@ -68,50 +63,32 @@ public:
    *
    * \param rIndex Index of the robot controlled by this task
    *
+   * \param stiffness Task stiffness
+   *
    * \param weight Task weight
    */
   OperationalSpaceTask(const mc_solver::QPSolver & solver,
                        const std::string & bodyName,
                        unsigned int rIndex,
+                       double stiffness = 100.0,
                        double weight = 500.0);
 
   void reset() override;
 
-  // Setter
-  void setStiffnessRotational(double kp)
-  {
-    setStiffness(sva::MotionVecd(Eigen::Vector3d::Constant(kp), stiffness_.linear()));
-  }
-  void setStiffnessTranslational(double kp)
-  {
-    setStiffness(sva::MotionVecd(stiffness_.angular(), Eigen::Vector3d::Constant(kp)));
-  }
-  void setDampingRotational(double kd)
-  {
-    setDamping(sva::MotionVecd(Eigen::Vector3d::Constant(kd), damping_.linear()));
-  }
-  void setDampingTranslational(double kd)
-  {
-    setDamping(sva::MotionVecd(damping_.angular(), Eigen::Vector3d::Constant(kd)));
-  }
-  void setStiffness(const sva::MotionVecd & stiffness) { stiffness_ = stiffness; }
-  void setDamping(const sva::MotionVecd & damping) { damping_ = damping; }
-
+  void setStiffness(double stiffness) { setStiffness(Eigen::Vector6d::Constant(stiffness)); }
+  void setDamping(double damping) { setDamping(Eigen::Vector6d::Constant(damping)); }
+  void setStiffness(const Eigen::Vector6d & stiffness) { stiffness_ = stiffness; }
+  void setDamping(const Eigen::Vector6d & damping) { damping_ = damping; }
   void enableIntegralTerm(bool enable);
-  void setIntegralGainRotational(double ki)
-  {
-    setIntegralGain(sva::MotionVecd(Eigen::Vector3d::Constant(ki), integralGain_.angular()));
-  }
-  void setIntegralGainTranslational(double ki)
-  {
-    setIntegralGain(sva::MotionVecd(integralGain_.linear(), Eigen::Vector3d::Constant(ki)));
-  }
+  // Set the integral gain, activating the integral term if is not already enabled
+  void setIntegralGain(double integralGain) { setIntegralGain(Eigen::Vector6d::Constant(integralGain)); }
   void setMaxIntegralWrench(double maxIntegralForce, double maxIntegralTorque)
   {
+    // sva::ForceVecd(couple, force)
     setMaxIntegralWrench(
-        sva::ForceVecd(Eigen::Vector3d::Constant(maxIntegralForce), Eigen::Vector3d::Constant(maxIntegralTorque)));
+        sva::ForceVecd(Eigen::Vector3d::Constant(maxIntegralTorque), Eigen::Vector3d::Constant(maxIntegralForce)));
   }
-  void setIntegralGain(const sva::MotionVecd & integralGain)
+  void setIntegralGain(const Eigen::Vector6d & integralGain)
   {
     integralGain_ = integralGain;
     enableIntegralTerm(true);
@@ -129,25 +106,35 @@ public:
   void setPosTarget(const sva::PTransformd & xd) { posTarget_ = xd; }
   void setVelTarget(const sva::MotionVecd & xd_dot) { velTarget_ = xd_dot; }
   void setAccelerationFeedforward(const sva::MotionVecd & xd_ddot) { accelerationFeedforward_ = xd_ddot; }
+  /*! \brief Feedforward torque on the actuated joints (size nrDof, or nrDof - 6 for a floating base) */
+  void setTorqueFeedforward(const Eigen::VectorXd & tau_ff);
   void setDeriveVelocityTargetFromPosition(bool compute);
-  void setCompensateExternalWrench(bool compensate) { compensateExternalWrench_ = compensate; }
-  void setCompensateGravity(bool compensate) { compensateGravity_ = compensate; }
 
-  // Getter
-  const sva::MotionVecd & stiffness() const { return stiffness_; }
-  const sva::MotionVecd & damping() const { return damping_; }
+  const Eigen::Vector6d & stiffness() const { return stiffness_; }
+  const Eigen::Vector6d & damping() const { return damping_; }
   const sva::PTransformd & posTarget() const { return posTarget_; }
   const sva::MotionVecd & velTarget() const { return velTarget_; }
   const sva::MotionVecd & accelerationFeedforward() const { return accelerationFeedforward_; }
-  const sva::MotionVecd & integralGain() const { return integralGain_; }
+  const Eigen::VectorXd & torqueFeedforward() const { return torqueFeedforward_; }
+  const Eigen::Vector6d & integralGain() const { return integralGain_; }
   const sva::ForceVecd & maxIntegralWrench() const { return maxIntegralWrench_; }
   bool integralTermEnabled() const { return integralTermEnabled_; }
   bool deriveVelocityTargetFromPosition() const { return deriveVelocityTargetFromPosition_; }
 
-  const sva::ForceVecd & externalWrench() const { return externalWrench_; }
-  const sva::ForceVecd & gravityWrench() const { return gravityWrench_; }
-  bool isCompensatingExternalWrench() const { return compensateExternalWrench_; }
+  /*! \brief Estimated external torques on the actuated joints */
+  Eigen::VectorXd torqueExternalForces() const { return torqueExtForcesCompensation_.tail(nbActuatedJoints); }
+  const sva::ForceVecd & gravityWrench() const { return wrenchGravityCompensation_; }
+  void setCompensateExternalForces(bool compensate) { compensateExternalForces_ = compensate; }
+  bool isCompensatingExternalForces() const { return compensateExternalForces_; }
+  void setCompensateGravity(bool compensate) { compensateGravity_ = compensate; }
   bool isCompensatingGravity() const { return compensateGravity_; }
+
+  bool useAutoDamping() const { return useAutoDamping_; }
+  void setUseAutoDamping(bool use);
+  Eigen::Vector6d autoDampingNaturalFrequency() const { return omega_n_; }
+  void setAutoDampingNaturalFrequency(const Eigen::Vector6d & omega_n);
+  Eigen::Vector6d autoDampingDampingRatio() const { return zeta_; }
+  void setAutoDampingDampingRatio(const Eigen::Vector6d & zeta);
 
 protected:
   void addToGUI(mc_rtc::gui::StateBuilder & gui) override;
@@ -161,23 +148,24 @@ private:
   const mc_rbdyn::Robots & robots_;
   unsigned int rIndex_;
 
-  const int nbActuatedJoints; // Number of actuated joints (excluding floating base)
+  const int nbFloatingBaseDofs; // 6 for a floating base, 0 otherwise
+  const int nbActuatedJoints; // Number of actuated dofs (excluding floating base)
 
-  sva::MotionVecd stiffness_; // Kp - Unit: N/m (for position) or Nm/rad (for orientation).
-  sva::MotionVecd damping_; // Kd - Unit: Ns/m (for position) or Nms/rad (for orientation).
-
+  Eigen::Vector6d stiffness_; // Kp
+  Eigen::Vector6d damping_; // Kd
   bool integralTermEnabled_ = false;
-  sva::MotionVecd integralGain_; // Ki - Unit: N/(m*s) (for position) or Nm/(rad*s) (for orientation)
+  Eigen::Vector6d integralGain_; // Ki
   sva::ForceVecd maxIntegralWrench_; // Anti-windup limits for the integral term
-  sva::ForceVecd integralWrench_; // K_i * integralError_ - Unit: N (for force) or Nm (for torque)
+  sva::ForceVecd integralWrench_; // K_i * integralError_
 
-  sva::MotionVecd accelerationFeedforward_; // \ddot{x}_ff
+  sva::MotionVecd accelerationFeedforward_; // xd_ddot
+  Eigen::VectorXd torqueFeedforward_; // tau_ff, actuated joints only
   /** True if the task is compensating external forces */
-  bool compensateExternalWrench_ = false;
-  sva::ForceVecd externalWrench_; // F_ext
+  bool compensateExternalForces_ = false;
+  Eigen::VectorXd torqueExtForcesCompensation_; // tau_ext, full dof vector
   /** True if the task is compensating gravity */
-  bool compensateGravity_ = true;
-  sva::ForceVecd gravityWrench_; // μ + p (Cartesian Coriolis + gravity compensation)
+  bool compensateGravity_ = false;
+  sva::ForceVecd wrenchGravityCompensation_; // mu + p (Cartesian Coriolis + gravity compensation)
   void computeForceGravityCompensation();
 
   sva::MotionVecd posError_;
@@ -189,12 +177,9 @@ private:
   bool deriveVelocityTargetFromPosition_ = false;
   sva::PTransformd prevPosTarget_;
 
-  rbd::Jacobian frameJac_;
-  Eigen::MatrixXd jacMat_;
-  Eigen::MatrixXd dynamicJacTransposeLocal_; // (J^#)^T = Λ J M^{-1}, computed fresh every update()
-  Eigen::Matrix6d cartesianInertiaLocal_; // Λ = (J M^{-1} J^T)^{-1}, computed fresh every update()
-  Eigen::MatrixXd shortJacMat_;
-  void computeDynamicJacobian();
+  bool useAutoDamping_ = false;
+  Eigen::Vector6d omega_n_; // Natural frequency for critical damping (used if useAutoDamping_ is true)
+  Eigen::Vector6d zeta_; // Damping ratio (used if useAutoDamping_ is true)
 };
 
 } // namespace mc_tasks

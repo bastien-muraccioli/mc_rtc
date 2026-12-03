@@ -10,6 +10,8 @@
 
 #include <mc_rbdyn/Robot.h>
 #include <mc_rbdyn/RobotFrame.h>
+#include <mc_rbdyn/hat.h>
+#include <mc_rtc/logging.h>
 #include <SpaceVecAlg/EigenTypedef.h>
 
 #include <Eigen/Cholesky>
@@ -33,13 +35,17 @@ WrenchFunction::WrenchFunction(const mc_rbdyn::RobotFrame & frame)
   auto & tvm_robot = robot.tvmRobot();
 
   addInputDependency<WrenchFunction>(Update::Jacobian, tvm_robot, Robot::Output::H);
-  addInternalDependency<WrenchFunction>(Update::Jacobian, Update::B);
+  // B uses the Jacobian of the same update when the objective is a joint torque
+  addInternalDependency<WrenchFunction>(Update::B, Update::Jacobian);
   addInputDependency<WrenchFunction>(Update::Jacobian, tvm_frame_, mc_tvm::RobotFrame::Output::Jacobian);
   addInputDependency<WrenchFunction>(Update::B, tvm_frame_, mc_tvm::RobotFrame::Output::NormalAcceleration);
   addInputDependency<WrenchFunction>(Update::B, tvm_robot, Robot::Output::C);
   addInputDependency<WrenchFunction>(Update::B, tvm_robot, Robot::Output::tau);
   addVariable(tvm::dot(tvm_robot.q(), 2), true);
   addVariable(tvm_robot.tau(), true);
+  // The function does not depend on qddot: its jacobian block is allocated uninitialized by TVM, set it to zero
+  jacobian_[tvm::dot(tvm_robot.q(), 2).get()].setZero();
+  jacobian_[tvm::dot(tvm_robot.q(), 2).get()].properties(tvm::internal::MatrixProperties::ZERO);
   jacobian_[tvm_robot.tau().get()] = Eigen::MatrixXd::Identity(robot.mb().nrDof(), robot.mb().nrDof());
   jacobian_[tvm_robot.tau().get()].properties(tvm::internal::MatrixProperties::IDENTITY);
   velocity_.setZero();
@@ -49,6 +55,18 @@ WrenchFunction::WrenchFunction(const mc_rbdyn::RobotFrame & frame)
 void WrenchFunction::reset()
 {
   wrench_ = currentWrench();
+  hasTorqueTarget_ = false;
+}
+
+void WrenchFunction::targetTorque(const Eigen::VectorXd & tau)
+{
+  if(tau.size() != robot_.mb().nrDof())
+  {
+    mc_rtc::log::error_and_throw("[WrenchFunction] Torque target has size {} but {} (nrDof) is expected", tau.size(),
+                                 robot_.mb().nrDof());
+  }
+  torque_ = tau;
+  hasTorqueTarget_ = true;
 }
 
 sva::ForceVecd WrenchFunction::currentWrench()
@@ -62,7 +80,12 @@ sva::ForceVecd WrenchFunction::currentWrench()
 
 void WrenchFunction::computeDynamicJacobian()
 {
-  shortJacMat_ = frameJac_.jacobian(robot_.mb(), robot_.mbc(), tvm_frame_.position());
+  // World-oriented Jacobian at the frame origin (same construction as mc_tvm::RobotFrame::updateJacobian), so that
+  // Lambda, Jbar^T and the target wrench share the world orientation used by the tasks
+  const auto & bodyPos = robot_.mbc().bodyPosW[frame_->bodyMbcIndex()];
+  const Eigen::Matrix3d h = -mc_rbdyn::hat(bodyPos.rotation().transpose() * frame_->X_b_f().translation());
+  shortJacMat_ = frameJac_.jacobian(robot_.mb(), robot_.mbc());
+  shortJacMat_.bottomRows<3>() += h * shortJacMat_.topRows<3>();
   frameJac_.fullJacobian(robot_.mb(), shortJacMat_, jacMat_);
 
   rbd::ForwardDynamics fd(robot_.mb());
@@ -93,6 +116,7 @@ void WrenchFunction::updateJacobian()
 
 void WrenchFunction::updateb() // Ax + b = 0
 {
+  if(hasTorqueTarget_) { wrench_ = sva::ForceVecd(Eigen::Vector6d(dynamicJacMatTranspose_ * torque_)); }
   b_ = -wrench_.vector();
 }
 
