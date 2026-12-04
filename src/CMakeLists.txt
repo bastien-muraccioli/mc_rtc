@@ -317,7 +317,6 @@ set(mc_tvm_HDR
     ${mc_tvm_HDR_DIR}/TransformFunction.h
     ${mc_tvm_HDR_DIR}/VectorOrientationFunction.h
     ${mc_tvm_HDR_DIR}/TorqueFunction.h
-    ${mc_tvm_HDR_DIR}/ForceFunction.h
     ${mc_tvm_HDR_DIR}/WrenchFunction.h
     ${mc_tvm_HDR_DIR}/StaticWrenchFunction.h
     ${mc_tvm_HDR_DIR}/DerivativeFunction.h
@@ -347,7 +346,6 @@ set(mc_tvm_SRC
     mc_tvm/TransformFunction.cpp
     mc_tvm/VectorOrientationFunction.cpp
     mc_tvm/TorqueFunction.cpp
-    mc_tvm/ForceFunction.cpp
     mc_tvm/WrenchFunction.cpp
     mc_tvm/StaticWrenchFunction.cpp
     mc_tvm/DerivativeFunction.cpp
@@ -550,7 +548,6 @@ set(mc_tasks_SRC
     mc_tasks/CompliantOrientationTask.cpp
     mc_tasks/CompliantEndEffectorTask.cpp
     mc_tasks/TorqueTask.cpp
-    mc_tasks/ForceTask.cpp
     mc_tasks/WrenchTask.cpp
     mc_tasks/StaticWrenchTask.cpp
     mc_tasks/TorqueJointTask.cpp
@@ -597,7 +594,6 @@ set(mc_tasks_HDR
     ../include/mc_tasks/CompliantOrientationTask.h
     ../include/mc_tasks/CompliantEndEffectorTask.h
     ../include/mc_tasks/TorqueTask.h
-    ../include/mc_tasks/ForceTask.h
     ../include/mc_tasks/WrenchTask.h
     ../include/mc_tasks/StaticWrenchTask.h
     ../include/mc_tasks/CompliantEndEffectorTask.h
