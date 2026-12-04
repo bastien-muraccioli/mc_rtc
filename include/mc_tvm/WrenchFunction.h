@@ -18,7 +18,15 @@
 namespace mc_tvm
 {
 
-/** This class implements a wrench function for a given frame */
+/** Dynamically consistent wrench function of a frame (Khatib 1987):
+ *
+ *   f(tau) = Jbar^T tau - F_target,   Jbar^T = Lambda J M^{-1},   Lambda = (J M^{-1} J^T + lambda^2 I)^{-1}
+ *
+ * With lambda = 0 (default), Lambda is the exact operational space inertia, which goes to infinity in the singular
+ * directions near a kinematic singularity. A positive lambda (damping()) caps the eigenvalues of Lambda at
+ * 1 / lambda^2, as the damped pseudo-inverse of StaticWrenchFunction. lambda^2 is added to Lambda^{-1}, whose
+ * eigenvalues are in 1/kg (translation) and 1/(kg m^2) (rotation).
+ */
 class MC_TVM_DLLAPI WrenchFunction : public tvm::function::abstract::LinearFunction
 {
 public:
@@ -68,6 +76,10 @@ public:
 
   const Eigen::Matrix6d & cartesianInertia() const { return cartesianInertiaMat_; }
 
+  /** Damping lambda added as lambda^2 I to Lambda^{-1} before the inversion (0: exact Lambda) */
+  double damping() const noexcept { return damping_; }
+  void damping(double lambda) noexcept { damping_ = lambda; }
+
 protected:
   void updateb();
   void updateJacobian();
@@ -84,6 +96,9 @@ protected:
   Eigen::MatrixXd jacMat_;
   Eigen::MatrixXd dynamicJacMatTranspose_; // (J^#)^T = Λ J M^{-1}
   Eigen::Matrix6d cartesianInertiaMat_; // Λ = (J M^{-1} J^T)^{-1}
+
+  /** Inversion options */
+  double damping_ = 0.0;
 
   /** Target */
   sva::ForceVecd wrench_;

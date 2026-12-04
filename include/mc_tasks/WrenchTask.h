@@ -85,6 +85,13 @@ public:
 
   Eigen::Matrix6d cartesianInertia() const noexcept;
 
+  void load(mc_solver::QPSolver & solver, const mc_rtc::Configuration & config) override;
+
+  /*! \brief Damping lambda of the operational space inertia inversion, \f$\Lambda = (J M^{-1} J^T + \lambda^2
+   * I)^{-1}\f$ (0, the default, gives the exact \f$\Lambda\f$). Not the task-dynamics damping. */
+  double pinvDamping() const;
+  void pinvDamping(double lambda);
+
 protected:
   mc_rbdyn::ConstRobotFramePtr frame_;
   void addToGUI(mc_rtc::gui::StateBuilder & gui) override;

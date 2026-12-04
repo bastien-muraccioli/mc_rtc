@@ -139,8 +139,24 @@ Eigen::Matrix6d WrenchTask::cartesianInertia() const noexcept
   }
 }
 
+void WrenchTask::load(mc_solver::QPSolver & solver, const mc_rtc::Configuration & config)
+{
+  // Not TrajectoryTaskGeneric::load: its "stiffness"/"damping" keys would set the task-dynamics gains, and derived
+  // tasks (OperationalSpaceTask) use these keys for their own gains
+  MetaTask::load(solver, config);
+  if(config.has("weight")) { weight(config("weight")); }
+  if(config.has("pinvDamping")) { pinvDamping(config("pinvDamping")); }
+}
+
+double WrenchTask::pinvDamping() const
+{ return tvm_error(errorT)->damping(); }
+
+void WrenchTask::pinvDamping(double lambda)
+{ tvm_error(errorT)->damping(lambda); }
+
 void WrenchTask::addToLogger(mc_rtc::Logger & logger)
 {
+  logger.addLogEntry(name_ + "_pinvDamping", this, [this]() { return pinvDamping(); });
   logger.addLogEntry(name_ + "_wrench_current", this, [this]() { return currentWrench(); });
   logger.addLogEntry(name_ + "_wrench_target", this, [this]() { return targetWrench(); });
   logger.addLogEntry(name_ + "_eval", this, [this]() { return eval(); });
@@ -166,9 +182,12 @@ void WrenchTask::addToGUI(mc_rtc::gui::StateBuilder & gui)
                  mc_rtc::gui::Force(
                      "wrench", fConf_wrench, [this]() { return this->currentWrench(); },
                      [this]() { return this->frame_->position(); }));
-  gui.addElement({"Tasks", name_, "Gains"},
-                 mc_rtc::gui::NumberInput(
-                     "weight", [this]() { return this->weight(); }, [this](const double & w) { this->weight(w); }));
+  gui.addElement(
+      {"Tasks", name_, "Gains"},
+      mc_rtc::gui::NumberInput(
+          "weight", [this]() { return this->weight(); }, [this](const double & w) { this->weight(w); }),
+      mc_rtc::gui::NumberInput(
+          "pinvDamping", [this]() { return this->pinvDamping(); }, [this](const double & d) { this->pinvDamping(d); }));
 }
 
 } // namespace mc_tasks

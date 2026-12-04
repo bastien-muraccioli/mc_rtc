@@ -33,6 +33,10 @@ namespace mc_tasks
  * - \f$\tau_{ff}\f$ (actuated joints) and \f$\tau_{ext}\f$ (estimated external torques, with the dynamics convention
  *   \f$M\ddot{q} + C = \tau + \tau_{ext}\f$) are optional joint torques mapped through \f$\bar{J}^T\f$.
  *
+ * Near a kinematic singularity \f$\Lambda\f$ goes to infinity in the singular directions, and so do the target wrench
+ * and the effective weight of the task there. WrenchTask::pinvDamping() caps \f$\Lambda\f$ with a damped inversion,
+ * \f$\Lambda = (J M^{-1} J^T + \lambda^2 I)^{-1}\f$, which is then the \f$\Lambda\f$ used above and in \f$\bar{J}^T\f$.
+ *
  * Gains are vectors ordered as sva motion vectors: [Rx, Ry, Rz, Tx, Ty, Tz], in 1/s^2 (Kp) and 1/s (Kd).
  * By default \f$x_d = x\f$, \f$\dot{x}_d = 0\f$, \f$K_i = 0\f$ and all additional terms are zero.
  * Errors, velocities and wrenches are expressed in the world orientation at the frame origin.
@@ -95,13 +99,9 @@ public:
   }
   void setMaxIntegralWrench(const sva::ForceVecd & maxIntegralWrench) { maxIntegralWrench_ = maxIntegralWrench; }
   void setMaxIntegralForce(double maxIntegralForce)
-  {
-    setMaxIntegralWrench(sva::ForceVecd(maxIntegralWrench_.couple(), Eigen::Vector3d::Constant(maxIntegralForce)));
-  }
+  { setMaxIntegralWrench(sva::ForceVecd(maxIntegralWrench_.couple(), Eigen::Vector3d::Constant(maxIntegralForce))); }
   void setMaxIntegralTorque(double maxIntegralTorque)
-  {
-    setMaxIntegralWrench(sva::ForceVecd(Eigen::Vector3d::Constant(maxIntegralTorque), maxIntegralWrench_.force()));
-  }
+  { setMaxIntegralWrench(sva::ForceVecd(Eigen::Vector3d::Constant(maxIntegralTorque), maxIntegralWrench_.force())); }
 
   void setPosTarget(const sva::PTransformd & xd) { posTarget_ = xd; }
   void setVelTarget(const sva::MotionVecd & xd_dot) { velTarget_ = xd_dot; }
