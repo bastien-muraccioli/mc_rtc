@@ -115,6 +115,23 @@ void DerivativeFunction::updateb()
    *
    *   j=1 ... n
    */
+  /*
+   * Update the history first: b is computed before the solve, the variable still holds the previous solution, which is
+   * x_{k-1} of this iteration:
+   *
+   *   x_{k-2} <- x_{k-1} (stored at the previous iteration)
+   *   ...
+   *   x_{k-1} <- current value of the variable
+   *
+   * (Computing b before this update used the value stored at the previous call, i.e. x_{k-2}: the order-1 bound
+   * applied to (x_k - x_{k-2}) / dt.)
+   *
+   * We update from the back to avoid overwriting values that are still needed.
+   */
+  for(int j = order_ - 1; j > 0; --j) { prev_var_[static_cast<size_t>(j)] = prev_var_[static_cast<size_t>(j - 1)]; }
+
+  prev_var_[0] = var_->value();
+
   for(int j = 1; j <= order_; ++j)
   {
     const double sign = (j % 2 == 0) ? 1.0 : -1.0;
@@ -125,20 +142,6 @@ void DerivativeFunction::updateb()
   }
 
   b_ = b_ / dt_power;
-
-  /*
-   * Update the history:
-   *
-   *   x_{k-1} <- x_k
-   *   x_{k-2} <- x_{k-1}
-   *   ...
-   *
-   * We update from the back to avoid overwriting values that are
-   * still needed.
-   */
-  for(int j = order_ - 1; j > 0; --j) { prev_var_[static_cast<size_t>(j)] = prev_var_[static_cast<size_t>(j - 1)]; }
-
-  prev_var_[0] = var_->value();
 }
 
 } // namespace mc_tvm
