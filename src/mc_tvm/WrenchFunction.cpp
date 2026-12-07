@@ -99,8 +99,11 @@ void WrenchFunction::computeDynamicJacobian()
   // 2. Compute M^{-1} J^T
   Eigen::MatrixXd MinvJt = H_ldlt.solve(jacMat_.transpose());
 
-  // 3. Compute Cartesian Inertia Λ = (J M^{-1} J^T)^{-1} using LDLT
+  // 3. Inverse Cartesian inertia Λ^{-1} = J M^{-1} J^T (+ λ² I)
   Eigen::Matrix6d JMinvJT = jacMat_ * MinvJt;
+  JMinvJT.diagonal().array() += damping_ * damping_;
+
+  // Λ = (J M^{-1} J^T + λ² I)^{-1} using LDLT
   cartesianInertiaMat_ = JMinvJT.ldlt().solve(Eigen::Matrix6d::Identity());
 
   // 4. Compute (J^#)^T = Λ J M^{-1}
