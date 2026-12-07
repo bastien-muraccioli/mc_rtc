@@ -130,8 +130,8 @@ public:
 
   /** Priority level of the collision constraints in the problem (TVM backend only, default: 0)
    *
-   * A priority > 0 requires the hierarchical scheme of the TVM solver (see TVMQPSolver::Scheme), it is ignored with
-   * the Tasks backend
+   * With a priority > 0 the collision constraints are soft with the weighted scheme of the TVM solver (see
+   * TVMQPSolver::Scheme). The priority is ignored with the Tasks backend
    */
   inline int priority() const noexcept { return priority_; }
 

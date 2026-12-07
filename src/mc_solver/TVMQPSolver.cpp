@@ -39,28 +39,193 @@ inline static Eigen::MatrixXd discretizedFrictionCone(double muI)
   return C;
 }
 
-TVMQPSolver::TVMQPSolver(mc_rbdyn::RobotsPtr robots, double dt)
-: QPSolver(robots, dt, Backend::TVM), solver_(tvm::solver::DefaultLSSolverOptions{})
+TVMQPSolver::TVMQPSolver(mc_rbdyn::RobotsPtr robots, double dt) : QPSolver(robots, dt, Backend::TVM)
+{ makeWeightedSolver(); }
+
+TVMQPSolver::TVMQPSolver(double dt) : QPSolver(dt, Backend::TVM)
+{ makeWeightedSolver(); }
+
+void TVMQPSolver::makeWeightedSolver()
 {
+  relaxed_ = false;
+  softFallback_ = false;
+  // Main scheme (hard inequalities first if hardFirst) and soft fallback
+  auto makeSchemes = [this](const auto & solverOptions)
+  {
+    const bool hardFirst = softOptions_.hardFirst;
+    auto schemeOptions = tvm::scheme::WeightedLeastSquaresOptions().scalarSlack(
+        softOptions_.slack == SoftConstraintsOptions::Slack::Constraint);
+    solver_ = std::make_unique<tvm::scheme::WeightedLeastSquares>(
+        solverOptions, tvm::scheme::WeightedLeastSquaresOptions(schemeOptions).softInequalities(!hardFirst));
+    if(hardFirst) { softSolver_ = std::make_unique<tvm::scheme::WeightedLeastSquares>(solverOptions, schemeOptions); }
+    else
+    {
+      softSolver_.reset();
+    }
+  };
+  if(weightedSolver_ == WeightedSolver::Default)
+  {
+    makeSchemes(tvm::solver::DefaultLSSolverOptions{});
+    return;
+  }
+#ifdef TVM_USE_PROXQP
+  const auto & o = proxqpOptions_;
+  tvm::solver::ProxQPLSSolverOptions options;
+  options.elastic(o.elastic)
+      .eps_abs(o.epsAbs)
+      .max_iter(o.maxIter)
+      .max_iter_in(o.maxIterIn)
+      .warmStart(o.warmStart)
+      .elasticDualTolerance(o.elasticDualTolerance)
+      .rho(o.rho)
+      .relativeDamping(o.relativeDamping)
+      .normalizeCost(o.normalizeCost)
+      .updatePreconditioner(o.updatePreconditioner);
+  makeSchemes(options);
+#else
+  mc_rtc::log::error_and_throw("[TVMQPSolver] The ProxQP solver needs TVM built with ProxQP (TVM_WITH_PROXQP)");
+#endif
 }
 
-TVMQPSolver::TVMQPSolver(double dt) : QPSolver(dt, Backend::TVM), solver_(tvm::solver::DefaultLSSolverOptions{}) {}
+void TVMQPSolver::weightedSolver(WeightedSolver s)
+{
+  if(s == weightedSolver_ && solver_) { return; }
+  auto previous = weightedSolver_;
+  weightedSolver_ = s;
+  try
+  {
+    makeWeightedSolver();
+  }
+  catch(...)
+  {
+    weightedSolver_ = previous;
+    throw;
+  }
+}
+
+void TVMQPSolver::weightedSolver(const std::string & name)
+{
+  if(name == "default") { weightedSolver(WeightedSolver::Default); }
+  else if(name == "proxqp") { weightedSolver(WeightedSolver::ProxQP); }
+  else
+  {
+    mc_rtc::log::error_and_throw("[TVMQPSolver] Unknown weighted solver {}, expected default or proxqp", name);
+  }
+}
+
+void TVMQPSolver::proxqpOptions(const ProxQPOptions & options)
+{
+  if(options.epsAbs <= 0)
+  {
+    mc_rtc::log::error_and_throw("[TVMQPSolver] eps_abs must be > 0 (got {})", options.epsAbs);
+  }
+  if(options.maxIter <= 0)
+  {
+    mc_rtc::log::error_and_throw("[TVMQPSolver] max_iter must be > 0 (got {})", options.maxIter);
+  }
+  if(options.maxIterIn <= 0)
+  {
+    mc_rtc::log::error_and_throw("[TVMQPSolver] max_iter_in must be > 0 (got {})", options.maxIterIn);
+  }
+  if(options.rho <= 0) { mc_rtc::log::error_and_throw("[TVMQPSolver] rho must be > 0 (got {})", options.rho); }
+  if(options.relativeDamping < 0)
+  {
+    mc_rtc::log::error_and_throw("[TVMQPSolver] relative_damping must be >= 0 (got {})", options.relativeDamping);
+  }
+  proxqpOptions_ = options;
+  // The computation data of the problem is created with the solver: a new scheme rebuilds it at the next solve
+  if(weightedSolver_ == WeightedSolver::ProxQP) { makeWeightedSolver(); }
+}
+
+void TVMQPSolver::proxqpOptions(const mc_rtc::Configuration & config)
+{
+  auto options = proxqpOptions_;
+  config("elastic", options.elastic);
+  config("eps_abs", options.epsAbs);
+  config("max_iter", options.maxIter);
+  config("max_iter_in", options.maxIterIn);
+  config("warm_start", options.warmStart);
+  config("elastic_dual_tolerance", options.elasticDualTolerance);
+  config("rho", options.rho);
+  config("relative_damping", options.relativeDamping);
+  config("normalize_cost", options.normalizeCost);
+  config("update_preconditioner", options.updatePreconditioner);
+  proxqpOptions(options);
+}
+
+void TVMQPSolver::updateRelaxed()
+{
+  bool relaxed = softFallback_;
+#ifdef TVM_USE_PROXQP
+  if(weightedSolver_ == WeightedSolver::ProxQP)
+  {
+    const auto & scheme = softFallback_ ? *softSolver_ : *solver_;
+    relaxed = relaxed || static_cast<const tvm::solver::ProxQPLeastSquareSolver &>(scheme.solver(problem_)).relaxed();
+  }
+#endif
+  if(relaxed != relaxed_)
+  {
+    if(softFallback_)
+    {
+      mc_rtc::log::warning("[TVMQPSolver] Infeasible constraints: the soft constraints (priority > 0) are relaxed");
+    }
+    else if(relaxed) { mc_rtc::log::warning("[TVMQPSolver] Infeasible constraints: the QP solution is relaxed"); }
+    else
+    {
+      mc_rtc::log::info("[TVMQPSolver] The constraints are feasible again");
+    }
+  }
+  relaxed_ = relaxed;
+  if(logger_ && logger_.get() != relaxedLogger_)
+  {
+    logger_->addLogEntry("QPSolver_relaxed", &relaxed_, [this]() { return relaxed_; });
+    relaxedLogger_ = logger_.get();
+  }
+}
+
+bool TVMQPSolver::hasSoftInequalities() const
+{
+  for(const auto & c : problem_.constraints())
+  {
+    if(!c.constraint->isEquality() && c.requirements->priorityLevel().value() > 0) { return true; }
+  }
+  return false;
+}
 
 void TVMQPSolver::scheme(Scheme s)
 {
-  if(s == Scheme::Weighted && scheme_ != Scheme::Weighted)
-  {
-    for(const auto & c : problem_.constraints())
-    {
-      if(!c.constraint->isEquality() && c.requirements->priorityLevel().value() > 0)
-      {
-        mc_rtc::log::error_and_throw("[TVMQPSolver] Cannot use the weighted scheme: the problem has inequality "
-                                     "constraints at a priority > 0, which only the hierarchical scheme supports");
-      }
-    }
-  }
+  // The inequality constraints at a priority > 0 are soft constraints with the weighted scheme
   if(s == Scheme::Hierarchical && !hlsSolver_) { makeHierarchicalSolver(); }
   scheme_ = s;
+}
+
+void TVMQPSolver::softConstraints(const SoftConstraintsOptions & options)
+{
+  if(!(options.weight > 0))
+  {
+    mc_rtc::log::error_and_throw("[TVMQPSolver] soft_constraints: weight must be > 0 (got {})", options.weight);
+  }
+  const bool rebuild = options.hardFirst != softOptions_.hardFirst || options.slack != softOptions_.slack;
+  softOptions_ = options;
+  if(rebuild) { makeWeightedSolver(); }
+}
+
+void TVMQPSolver::softConstraints(const mc_rtc::Configuration & config)
+{
+  auto options = softOptions_;
+  config("weight", options.weight);
+  config("hard_first", options.hardFirst);
+  if(auto slack = config.find("slack"))
+  {
+    const std::string s = *slack;
+    if(s == "constraint") { options.slack = SoftConstraintsOptions::Slack::Constraint; }
+    else if(s == "row") { options.slack = SoftConstraintsOptions::Slack::Row; }
+    else
+    {
+      mc_rtc::log::error_and_throw("[TVMQPSolver] soft_constraints: unknown slack {}, expected constraint or row", s);
+    }
+  }
+  softConstraints(options);
 }
 
 void TVMQPSolver::makeHierarchicalSolver()
@@ -109,11 +274,9 @@ tvm::requirements::SolvingRequirements TVMQPSolver::constraintRequirements(const
                                                                            bool inequality) const
 {
   if(priority < 0) { mc_rtc::log::error_and_throw("[TVMQPSolver] {}: priority must be >= 0, got {}", name, priority); }
-  if(inequality && priority > 0 && scheme_ == Scheme::Weighted)
+  if(inequality && priority > 0)
   {
-    mc_rtc::log::error_and_throw("[TVMQPSolver] {}: an inequality constraint can only have a priority > 0 (got {}) "
-                                 "with the hierarchical scheme (solver: {{scheme: hierarchical}})",
-                                 name, priority);
+    return {tvm::requirements::PriorityLevel(priority), tvm::requirements::Weight(softOptions_.weight)};
   }
   return {tvm::requirements::PriorityLevel(priority)};
 }
@@ -433,8 +596,25 @@ bool TVMQPSolver::runCommon()
     t->incrementIterInSolver();
   }
   auto start_t = mc_rtc::clock::now();
-  auto r = scheme_ == Scheme::Hierarchical ? hlsSolver_->solve(problem_) : solver_.solve(problem_);
+  bool r = false;
+  softFallback_ = false;
+  if(scheme_ == Scheme::Hierarchical) { r = hlsSolver_->solve(problem_); }
+  else
+  {
+    r = solver_->solve(problem_);
+    // Hard inequalities first: the soft version is only solved if they make the problem infeasible
+    if(!r && softSolver_ && hasSoftInequalities())
+    {
+      r = softSolver_->solve(problem_);
+      softFallback_ = r;
+    }
+  }
   solve_dt_ = mc_rtc::clock::now() - start_t;
+  if(scheme_ == Scheme::Weighted) { updateRelaxed(); }
+  else
+  {
+    relaxed_ = false;
+  }
   if(r && monitoringConstraints()) { updateConstraintsStatus(); }
   return r;
 }

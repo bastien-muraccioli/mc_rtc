@@ -16,8 +16,9 @@ namespace mc_solver
  *
  * The priority level is the level of the part in the problem: 0 is the highest priority. With the weighted scheme of
  * the TVM backend (default), level 0 is solved as hard constraints and the levels >= 1 are approximated with weights,
- * which only supports equality constraints: an inequality part (joint limits...) can only have a priority > 0 with the
- * hierarchical scheme (see TVMQPSolver::Scheme).
+ * where an inequality part (joint limits...) with a priority > 0 is a soft constraint: it can be violated (with a
+ * penalty, see TVMQPSolver::softConstraints) instead of making the problem infeasible. With the hierarchical
+ * scheme every level is solved in the null space of the levels above (see TVMQPSolver::Scheme).
  */
 struct MC_SOLVER_DLLAPI ConstraintPart
 {

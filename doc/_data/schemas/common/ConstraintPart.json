@@ -1,5 +1,5 @@
 {
-  "description": "Part of a constraint set (TVM backend only): either a boolean (the part is enabled) or an object. A priority > 0 for an inequality part requires the hierarchical scheme of the solver (solver: {scheme: hierarchical})",
+  "description": "Part of a constraint set (TVM backend only): either a boolean (the part is enabled) or an object. With the weighted scheme of the solver (default), an inequality part with a priority > 0 is a soft constraint (see solver: soft_constraints)",
   "oneOf":
   [
     { "type": "boolean" },

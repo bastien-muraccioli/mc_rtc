@@ -79,7 +79,11 @@ struct MC_SOLVER_DLLAPI TVMQPSolver final : public QPSolver
   /** Resolution scheme of the problem */
   enum class Scheme
   {
-    /** Weighted least squares (QP): priority level 0 is hard, the levels >= 1 are scalarized with weights (default) */
+    /** Weighted least squares (QP): priority level 0 is hard, the levels >= 1 are scalarized with weights (default).
+     * Inequality constraints at a level >= 1 are soft: a slack variable makes the constraint always feasible and its
+     * violation is penalized at the level of the constraint, with the weight SoftConstraintsOptions::weight (the QP
+     * cannot become infeasible because of them). By default (SoftConstraintsOptions::hardFirst) they are first solved
+     * as hard constraints, and the soft version is only solved when this fails */
     Weighted,
     /** Hierarchical least squares (LexLS): every priority level is solved strictly after the previous ones, each one
      * in the null space of the levels above; inequalities are allowed at every level and no level makes the problem
@@ -115,6 +119,107 @@ struct MC_SOLVER_DLLAPI TVMQPSolver final : public QPSolver
   /** Options of the hierarchical solver */
   inline const HierarchicalOptions & hierarchicalOptions() const noexcept { return hlsOptions_; }
 
+  /** QP solver used by the weighted scheme */
+  enum class WeightedSolver
+  {
+    /** TVM's default solver (LSSOL, QLD or Quadprog, the first one TVM was built with) */
+    Default,
+    /** ProxQP (needs TVM built with TVM_WITH_PROXQP), see ProxQPOptions for its elastic mode */
+    ProxQP
+  };
+
+  /** Select the QP solver of the weighted scheme (can be changed between two iterations) */
+  void weightedSolver(WeightedSolver s);
+
+  /** Select the QP solver of the weighted scheme from its name: default or proxqp */
+  void weightedSolver(const std::string & name);
+
+  /** QP solver of the weighted scheme */
+  inline WeightedSolver weightedSolver() const noexcept { return weightedSolver_; }
+
+  /** Options of ProxQP */
+  struct ProxQPOptions
+  {
+    /** Elastic mode: when the constraints are infeasible, solve the problem with the closest feasible constraints
+     * (smallest l2 shift of the constraints, equalities included) instead of failing. The solve then fails only on
+     * numerical issues. relaxed() tells if the last solve was relaxed. */
+    bool elastic = false;
+    /** Absolute tolerance */
+    double epsAbs = 1e-6;
+    /** Maximum number of (outer) iterations */
+    int maxIter = 1000;
+    /** Maximum number of inner iterations per outer iteration (ProxQP default 1500): a solve performs at most
+     * maxIter * maxIterIn iterations, which bounds its time when the problem is hard or infeasible */
+    int maxIterIn = 100;
+    /** Start each solve from the solution of the previous one */
+    bool warmStart = true;
+    /** In elastic mode, a solve stopped by maxIter is accepted as relaxed if its dual residual is below this value
+     * (ProxQP does not always detect infeasibility), negative to disable */
+    double elasticDualTolerance = 1e-6;
+    /** Proximal parameter of ProxQP (its own default is 1e-6): small values converge much faster on badly
+     * conditioned problems (very different task weights, contact forces with no cost) */
+    double rho = 1e-8;
+    /** Value added to the diagonal of the Hessian, relative to its largest diagonal element: regularizes the
+     * variables with no cost (e.g. internal forces between the points of a contact), 0 to disable */
+    double relativeDamping = 1e-8;
+    /** Divide the cost by the largest diagonal element of its Hessian: same solution, tolerances relative to the
+     * scale of the cost (large task weights) */
+    bool normalizeCost = true;
+    /** Recompute ProxQP's preconditioner at each solve instead of keeping the one of the first solve */
+    bool updatePreconditioner = true;
+  };
+
+  /** Set the options of ProxQP (takes effect at the next solve) */
+  void proxqpOptions(const ProxQPOptions & options);
+
+  /** Load the options of ProxQP from a configuration:
+   * { elastic: bool, eps_abs: double, max_iter: int, warm_start: bool, elastic_dual_tolerance: double } */
+  void proxqpOptions(const mc_rtc::Configuration & config);
+
+  /** Options of ProxQP */
+  inline const ProxQPOptions & proxqpOptions() const noexcept { return proxqpOptions_; }
+
+  /** True if the last solve of the weighted scheme succeeded by relaxing constraints: soft constraints (priority > 0)
+   * violated after the failure of their hard version (SoftConstraintsOptions::hardFirst), or infeasible constraints
+   * relaxed by ProxQP in elastic mode. Logged as QPSolver_relaxed */
+  inline bool relaxed() const noexcept { return relaxed_; }
+
+  /** Options of the inequality constraints with a priority > 0 (soft constraints of the weighted scheme) */
+  struct SoftConstraintsOptions
+  {
+    /** Weight of the constraints relative to the tasks of the same level (applies to the constraints added after it is
+     * set). Their violation is penalized with this weight, multiplied by the scalarization factor (1000) for each level
+     * above the lowest one */
+    double weight = 1.0;
+    /** Solve the problem with these constraints as hard constraints first (fast: no slack variable, joint limits are
+     * simple bounds), and with the soft constraints only if this fails. They are then kept strictly whenever possible.
+     * If false, they are always soft: they can be violated when the gain on the tasks is worth it (weight) */
+    bool hardFirst = true;
+    /** Slack variables of a soft constraint */
+    enum class Slack
+    {
+      /** One slack variable per constraint: its largest violation is penalized (much smaller QP, but a violated row
+       * lets every row of the constraint be violated as much). Default, suited to hardFirst where the soft version is
+       * an emergency fallback that must stay fast */
+      Constraint,
+      /** One slack variable per row: the violation of every row is penalized (larger QP: one variable per row) */
+      Row
+    };
+    Slack slack = Slack::Constraint;
+  };
+
+  /** Set the options of the soft constraints
+   *
+   * \throws if the weight is not > 0
+   */
+  void softConstraints(const SoftConstraintsOptions & options);
+
+  /** Set the options of the soft constraints from a configuration: weight, hard_first, slack (constraint or row) */
+  void softConstraints(const mc_rtc::Configuration & config);
+
+  /** Options of the soft constraints */
+  inline const SoftConstraintsOptions & softConstraints() const noexcept { return softOptions_; }
+
   /** Solving requirements of a constraint at the given priority level
    *
    * \param name Name of the constraint, for the error messages
@@ -123,8 +228,10 @@ struct MC_SOLVER_DLLAPI TVMQPSolver final : public QPSolver
    *
    * \param inequality True for an inequality constraint
    *
-   * \throws if the priority is negative, or for an inequality at a priority > 0 with the weighted scheme (it only
-   * supports equalities at levels > 0, use the hierarchical scheme)
+   * An inequality at a priority > 0 gets the weight softConstraints().weight: with the weighted scheme it is a soft
+   * constraint whose violation is penalized with this weight, among the objectives of its level.
+   *
+   * \throws if the priority is negative
    */
   tvm::requirements::SolvingRequirements constraintRequirements(const std::string & name,
                                                                 int priority,
@@ -204,11 +311,28 @@ struct MC_SOLVER_DLLAPI TVMQPSolver final : public QPSolver
 private:
   /** Control problem */
   tvm::LinearizedControlProblem problem_;
-  /** Solver scheme */
-  tvm::scheme::WeightedLeastSquares solver_;
+  /** Weighted scheme (with hard inequalities if softOptions_.hardFirst) */
+  std::unique_ptr<tvm::scheme::WeightedLeastSquares> solver_;
+  /** Weighted scheme with soft inequalities, solved when solver_ fails (softOptions_.hardFirst only) */
+  std::unique_ptr<tvm::scheme::WeightedLeastSquares> softSolver_;
+  /** True if the last solve used softSolver_ */
+  bool softFallback_ = false;
+  /** Logger with the QPSolver_relaxed entry */
+  const mc_rtc::Logger * relaxedLogger_ = nullptr;
+  /** True if the problem has inequality constraints with a priority > 0 */
+  bool hasSoftInequalities() const;
+  WeightedSolver weightedSolver_ = WeightedSolver::Default;
+  ProxQPOptions proxqpOptions_;
+  bool relaxed_ = false;
+  /** (Re)create the weighted scheme with the current solver and options */
+  void makeWeightedSolver();
+  /** Update relaxed_ after a solve of the weighted scheme */
+  void updateRelaxed();
   /** Hierarchical scheme (created on demand) */
   std::unique_ptr<tvm::scheme::HierarchicalLeastSquares> hlsSolver_;
   Scheme scheme_ = Scheme::Weighted;
+  /** Options of the inequality constraints with a priority > 0 */
+  SoftConstraintsOptions softOptions_;
   /** Options of the hierarchical scheme */
   HierarchicalOptions hlsOptions_;
   /** (Re)create the hierarchical scheme with the current options */

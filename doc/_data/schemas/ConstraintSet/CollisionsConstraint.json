@@ -17,7 +17,7 @@
       "type": "integer",
       "minimum": 0,
       "default": 0,
-      "description": "Priority level of the collision constraints in the problem (TVM backend only). A priority > 0 requires the hierarchical scheme of the solver (solver: {scheme: hierarchical})"
+      "description": "Priority level of the collision constraints in the problem (TVM backend only). With the weighted scheme of the solver (default), a priority > 0 makes the collision constraints soft (see solver: soft_constraints)"
     },
     "useCommon":
     {

@@ -83,7 +83,30 @@
           "type": "string",
           "enum": ["weighted", "hierarchical"],
           "default": "weighted",
-          "description": "Resolution scheme of the problem (TVM backend only). weighted: level 0 is solved as hard constraints and the levels >= 1 are approximated with weights (equality constraints only). hierarchical: every level is solved in the null-space of the levels above (requires TVM with LexLS), inequality constraints can have any priority"
+          "description": "Resolution scheme of the problem (TVM backend only). weighted: level 0 is solved as hard constraints and the levels >= 1 are approximated with weights; inequality constraints at a level >= 1 are soft (slack variables, see soft_constraints) and cannot make the problem infeasible. hierarchical: every level is solved in the null-space of the levels above (requires TVM with LexLS)"
+        },
+        "soft_constraints": {
+          "type": "object",
+          "description": "Options of the inequality constraints with a priority > 0 (joint limits, collisions...), soft constraints of the weighted scheme (TVM backend only). The solves where they are relaxed are logged as QPSolver_relaxed",
+          "properties": {
+            "weight": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "default": 1,
+              "description": "Weight of these constraints relative to the tasks of the same level: their violation is penalized with this weight, multiplied by 1000 per level above the lowest one"
+            },
+            "hard_first": {
+              "type": "boolean",
+              "default": true,
+              "description": "Solve these constraints as hard constraints first (as fast as with priority 0: no slack variables, joint limits are simple bounds) and the soft version only when this fails: they are kept strictly whenever possible. false: always soft, they can be violated when it is worth it for the tasks (weight)"
+            },
+            "slack": {
+              "type": "string",
+              "enum": ["constraint", "row"],
+              "default": "constraint",
+              "description": "Slack variables of a soft constraint. constraint: one per constraint, its largest violation is penalized (small QP, but a violated row lets every row of the constraint be violated as much). row: one per row, the violation of every row is penalized (one variable per row: much slower QP)"
+            }
+          }
         },
         "lexls": {
           "type": "object",
@@ -99,6 +122,71 @@
               "minimum": 1,
               "default": 200,
               "description": "Maximum number of factorizations (active set iterations) of a solve, the solve fails beyond"
+            }
+          }
+        },
+        "qp": {
+          "type": "string",
+          "enum": ["default", "proxqp"],
+          "default": "default",
+          "description": "QP solver of the weighted scheme (TVM backend only). default: TVM's default solver (LSSOL, QLD or Quadprog). proxqp: ProxQP (requires TVM with ProxQP), with proxqp: {elastic: true} to never fail on infeasible constraints"
+        },
+        "proxqp": {
+          "type": "object",
+          "description": "Options of ProxQP (weighted scheme with qp: proxqp, TVM backend only)",
+          "properties": {
+            "elastic": {
+              "type": "boolean",
+              "default": false,
+              "description": "When the constraints are infeasible, solve the problem with the closest feasible constraints (smallest l2 shift of every constraint, equalities included) instead of failing. Relaxed solves are logged as QPSolver_relaxed"
+            },
+            "eps_abs": {
+              "type": "number",
+              "default": 1e-6,
+              "description": "Absolute tolerance of the solver"
+            },
+            "max_iter": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1000,
+              "description": "Maximum number of (outer) iterations of a solve"
+            },
+            "max_iter_in": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 100,
+              "description": "Maximum number of inner iterations per outer iteration (ProxQP default 1500): a solve performs at most max_iter * max_iter_in iterations, which bounds its time when the problem is hard or infeasible"
+            },
+            "warm_start": {
+              "type": "boolean",
+              "default": true,
+              "description": "Start each solve from the solution of the previous one"
+            },
+            "elastic_dual_tolerance": {
+              "type": "number",
+              "default": 1e-6,
+              "description": "In elastic mode, a solve stopped by max_iter is accepted as relaxed if its dual residual is below this value (ProxQP does not always detect infeasibility), negative to disable"
+            },
+            "rho": {
+              "type": "number",
+              "default": 1e-8,
+              "description": "Proximal parameter of ProxQP (its own default is 1e-6): small values converge much faster on badly conditioned problems (very different task weights, contact forces with no cost)"
+            },
+            "relative_damping": {
+              "type": "number",
+              "minimum": 0,
+              "default": 1e-8,
+              "description": "Value added to the diagonal of the Hessian, relative to its largest diagonal element: regularizes the variables with no cost (e.g. internal forces between the points of a contact), 0 to disable"
+            },
+            "normalize_cost": {
+              "type": "boolean",
+              "default": true,
+              "description": "Divide the cost by the largest diagonal element of its Hessian: same solution, tolerances relative to the scale of the cost (large task weights)"
+            },
+            "update_preconditioner": {
+              "type": "boolean",
+              "default": true,
+              "description": "Recompute ProxQP's preconditioner at each solve instead of keeping the one of the first solve (the problem changes a lot over time: contacts, active limits)"
             }
           }
         },

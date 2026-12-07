@@ -17,6 +17,8 @@
 
 #include <boost/test/unit_test.hpp>
 
+#include <optional>
+
 #include "utils.h"
 
 namespace
@@ -77,20 +79,43 @@ position: {priority: -1}
   BOOST_CHECK_THROW(part.load(config, "position"), std::exception);
 }
 
-// With the weighted scheme, only the equalities can be at levels > 0: an inequality part at priority > 0 is rejected
-// before the problem is changed
-BOOST_AUTO_TEST_CASE(TestWeightedSchemeRejectsInequalityPriority)
+// With the weighted scheme, an inequality part at priority > 0 is a soft constraint, with the weight
+// softConstraints().weight
+BOOST_AUTO_TEST_CASE(TestWeightedSchemeSoftInequalities)
 {
   auto robots = makeRobots();
   mc_solver::TVMQPSolver solver(robots, 0.005);
   BOOST_REQUIRE(solver.scheme() == mc_solver::TVMQPSolver::Scheme::Weighted);
+  BOOST_CHECK_EQUAL(solver.softConstraints().weight, 1.0);
+  BOOST_CHECK(solver.softConstraints().hardFirst);
+  BOOST_CHECK_THROW(solver.softConstraints({0.0, true}), std::exception);
+  BOOST_CHECK(solver.softConstraints().slack == mc_solver::TVMQPSolver::SoftConstraintsOptions::Slack::Constraint);
+  BOOST_CHECK_THROW(solver.softConstraints(mc_rtc::Configuration::fromYAMLData("{slack: column}")), std::exception);
+  solver.softConstraints(mc_rtc::Configuration::fromYAMLData("{weight: 100, hard_first: false, slack: row}"));
+  BOOST_CHECK_EQUAL(solver.softConstraints().weight, 100.0);
+  BOOST_CHECK(!solver.softConstraints().hardFirst);
+  BOOST_CHECK(solver.softConstraints().slack == mc_solver::TVMQPSolver::SoftConstraintsOptions::Slack::Row);
 
   mc_solver::KinematicsConstraint kinematics(*robots, 0, solver.dt(), {0.1, 0.01, 0.5}, 0.5);
   auto parts = kinematics.parts();
   parts.velocity.priority = 1;
   kinematics.parts(parts);
-  BOOST_CHECK_THROW(solver.addConstraintSet(kinematics), std::exception);
-  BOOST_CHECK(solver.problem().tasks().empty());
+  solver.addConstraintSet(kinematics);
+  bool hasSoftVelocity = false;
+  for(const auto & t : solver.problem().tasks())
+  {
+    if(t->requirements.priorityLevel().value() == 1)
+    {
+      hasSoftVelocity = true;
+      BOOST_CHECK_EQUAL(t->requirements.weight().value(), 100.0);
+    }
+  }
+  BOOST_CHECK(hasSoftVelocity);
+  auto soft = std::make_shared<mc_tasks::PostureTask>(solver, 0, 1.0, 1.0);
+  solver.addTask(soft);
+  BOOST_CHECK(solver.run());
+  solver.removeTask(soft);
+  solver.removeConstraintSet(kinematics);
 
   mc_solver::CollisionsConstraint collisions(*robots, 0, 0, solver.dt());
   BOOST_CHECK_THROW(collisions.priority(-1), std::exception);
@@ -242,6 +267,137 @@ BOOST_AUTO_TEST_CASE(TestHierarchicalInequalityPriority)
   BOOST_REQUIRE(solver.run());
   solver.addTask(frameTask);
   BOOST_REQUIRE(solver.run());
+}
+
+#endif
+
+#ifdef TVM_USE_PROXQP
+
+#  include <mc_tvm/Robot.h>
+
+#  include <tvm/function/BasicLinearFunction.h>
+#  include <tvm/task_dynamics/None.h>
+
+namespace
+{
+
+/** Knee acceleration of a posture task under the kinematics constraint, solved by the weighted scheme with the given
+ * QP solver. With \p infeasible, the knee acceleration is also constrained to be >= 1 and <= -1. Returns nullopt if
+ * the solve fails */
+std::optional<double> weightedKneeAcceleration(mc_solver::TVMQPSolver::WeightedSolver qp,
+                                               bool elastic,
+                                               bool infeasible,
+                                               bool * relaxed = nullptr,
+                                               int infeasiblePriority = 0,
+                                               bool hardFirst = true)
+{
+  auto robots = makeRobots();
+  mc_solver::TVMQPSolver solver(robots, 0.005);
+  solver.weightedSolver(qp);
+  solver.softConstraints({1e4, hardFirst});
+  auto options = solver.proxqpOptions();
+  options.elastic = elastic;
+  solver.proxqpOptions(options);
+  const auto & robot = robots->robot();
+  mc_solver::KinematicsConstraint kinematics(*robots, 0, solver.dt(), {0.1, 0.01, 0.5}, 0.5);
+  solver.addConstraintSet(kinematics);
+  const auto jIdx = robot.jointIndexByName(joint);
+  auto posture = std::make_shared<mc_tasks::PostureTask>(solver, 0, 10.0, 1.0);
+  posture->target({{joint, {robot.mbc().q[jIdx][0] + 0.1}}});
+  solver.addTask(posture);
+  if(infeasible)
+  {
+    // Two rows on the knee acceleration: alphaD >= 1 and alphaD <= -1
+    const auto & alphaD = robot.tvmRobot().alphaD();
+    Eigen::MatrixXd A = Eigen::MatrixXd::Zero(2, alphaD->size());
+    A.col(robot.mb().jointPosInDof(static_cast<int>(jIdx))).setOnes();
+    auto f = std::make_shared<tvm::function::BasicLinearFunction>(A, alphaD);
+    solver.problem().add(
+        Eigen::Vector2d(1, -tvm::constant::big_number) <= f <= Eigen::Vector2d(tvm::constant::big_number, -1),
+        tvm::task_dynamics::None(), solver.constraintRequirements("infeasible", infeasiblePriority, true));
+  }
+  bool ok = solver.run();
+  if(relaxed) { *relaxed = solver.relaxed(); }
+  if(!ok) { return std::nullopt; }
+  return robot.mbc().alphaD[jIdx][0];
+}
+
+} // namespace
+
+BOOST_AUTO_TEST_CASE(TestProxQPWeightedSolver)
+{
+  using QP = mc_solver::TVMQPSolver::WeightedSolver;
+  bool relaxed = true;
+
+  // Feasible problem: ProxQP, with or without the elastic mode, gives the solution of the default solver
+  auto reference = weightedKneeAcceleration(QP::Default, false, false);
+  BOOST_REQUIRE(reference);
+  BOOST_CHECK(*reference > 0);
+  auto proxqp = weightedKneeAcceleration(QP::ProxQP, false, false, &relaxed);
+  BOOST_REQUIRE(proxqp);
+  BOOST_CHECK(!relaxed);
+  BOOST_CHECK_SMALL(*proxqp - *reference, 1e-4 * std::max(1.0, std::abs(*reference)));
+  auto elastic = weightedKneeAcceleration(QP::ProxQP, true, false, &relaxed);
+  BOOST_REQUIRE(elastic);
+  BOOST_CHECK(!relaxed);
+  BOOST_CHECK_SMALL(*elastic - *reference, 1e-4 * std::max(1.0, std::abs(*reference)));
+
+  // Infeasible problem: only the elastic mode succeeds, with the solution of the closest feasible problem (both
+  // rows shifted by 1, alphaD = 0)
+  BOOST_CHECK(!weightedKneeAcceleration(QP::Default, false, true));
+  BOOST_CHECK(!weightedKneeAcceleration(QP::ProxQP, false, true));
+  auto relaxedSolution = weightedKneeAcceleration(QP::ProxQP, true, true, &relaxed);
+  BOOST_REQUIRE(relaxedSolution);
+  BOOST_CHECK(relaxed);
+  BOOST_CHECK_SMALL(*relaxedSolution, 1e-3);
+}
+
+// The same infeasible rows at priority 1 are soft constraints: every solver succeeds, the violation is shared between
+// both rows (alphaD ~ 0, the posture task has a much lower weight than softConstraintsWeight)
+BOOST_AUTO_TEST_CASE(TestWeightedSchemeInfeasibleSoftInequalities)
+{
+  using QP = mc_solver::TVMQPSolver::WeightedSolver;
+  // Hard first (default): the hard version fails, the soft one is solved and the solution is flagged as relaxed
+  bool relaxed = false;
+  auto soft = weightedKneeAcceleration(QP::Default, false, true, &relaxed, 1);
+  BOOST_REQUIRE(soft);
+  BOOST_CHECK(relaxed);
+  BOOST_CHECK_SMALL(*soft, 1e-2);
+  // Always soft: same solution, in one solve
+  auto alwaysSoft = weightedKneeAcceleration(QP::Default, false, true, &relaxed, 1, false);
+  BOOST_REQUIRE(alwaysSoft);
+  BOOST_CHECK(!relaxed);
+  BOOST_CHECK_SMALL(*alwaysSoft - *soft, 1e-6);
+  auto proxqp = weightedKneeAcceleration(QP::ProxQP, false, true, &relaxed, 1);
+  BOOST_REQUIRE(proxqp);
+  BOOST_CHECK(relaxed);
+  BOOST_CHECK_SMALL(*proxqp - *soft, 1e-4);
+  // Feasible problem: the hard version succeeds
+  auto feasible = weightedKneeAcceleration(QP::Default, false, false, &relaxed, 1);
+  BOOST_REQUIRE(feasible);
+  BOOST_CHECK(!relaxed);
+}
+
+BOOST_AUTO_TEST_CASE(TestProxQPOptionsFromConfiguration)
+{
+  auto robots = makeRobots();
+  mc_solver::TVMQPSolver solver(robots, 0.005);
+  mc_rtc::Configuration config;
+  config.add("elastic", true);
+  config.add("eps_abs", 1e-8);
+  config.add("max_iter", 50);
+  solver.proxqpOptions(config);
+  BOOST_CHECK(solver.proxqpOptions().elastic);
+  BOOST_CHECK_EQUAL(solver.proxqpOptions().epsAbs, 1e-8);
+  BOOST_CHECK_EQUAL(solver.proxqpOptions().maxIter, 50);
+  BOOST_CHECK(solver.proxqpOptions().warmStart);
+  solver.weightedSolver("proxqp");
+  BOOST_CHECK(solver.weightedSolver() == mc_solver::TVMQPSolver::WeightedSolver::ProxQP);
+  BOOST_CHECK_THROW(solver.weightedSolver("unknown"), std::runtime_error);
+  BOOST_CHECK(solver.weightedSolver() == mc_solver::TVMQPSolver::WeightedSolver::ProxQP);
+  mc_rtc::Configuration bad;
+  bad.add("max_iter", 0);
+  BOOST_CHECK_THROW(solver.proxqpOptions(bad), std::runtime_error);
 }
 
 #endif
