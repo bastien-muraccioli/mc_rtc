@@ -43,9 +43,9 @@ public:
   SET_UPDATES(ImpulseFunction, Jacobian, B)
 
   /** Construct the equation of motion for a given robot */
-  ImpulseFunction(const mc_rbdyn::Robot & robot, const mc_rbdyn::RobotFrame & frame, const Eigen::Vector3d normal , double lambda_high, double lambda_low, double c_res, double delta_t, Eigen::VectorXd limit_high, Eigen::VectorXd limit_low, bool enforce_high_limit);
+  ImpulseFunction(const mc_rbdyn::Robot & robot, const mc_rbdyn::RobotFrame & frame, const Eigen::Vector3d normal , double lambda_high, double lambda_low, double c_res, double delta_t, double limit_multiplier, Eigen::VectorXd limit_high, Eigen::VectorXd limit_low, bool enforce_high_limit);
 
-  ImpulseFunction(const std::shared_ptr<mc_tasks::BSplineTrajectoryTask> & BSplineVel, const mc_rbdyn::Robot & robot, const mc_rbdyn::RobotFrame & frame, const Eigen::Vector3d normal , double lambda_high, double lambda_low, double c_res, double delta_t, Eigen::VectorXd limit_high, Eigen::VectorXd limit_low, bool enforce_high_limit, double tau_high, double K, double * Activation_height );
+  ImpulseFunction(const std::shared_ptr<mc_tasks::BSplineTrajectoryTask> & BSplineVel, const mc_rbdyn::Robot & robot, const mc_rbdyn::RobotFrame & frame, const Eigen::Vector3d normal , double lambda_high, double lambda_low, double c_res, double delta_t, double limit_multiplier, Eigen::VectorXd limit_high, Eigen::VectorXd limit_low, bool enforce_high_limit, double tau_high, double K, double * Activation_height );
 
   Eigen::VectorXd & TorqueLowerLimit(){ return limit_low_; }
   const Eigen::VectorXd & TorqueLowerLimit() const { return limit_low_; }
@@ -111,14 +111,14 @@ protected:
   const bool enforce_high_limit_;
   bool linear_constraint_flag=false;
 
-  Eigen::VectorXd diff_upper_;
-  Eigen::VectorXd diff_lower_;
+  Eigen::VectorXd margin_up_;
+  Eigen::VectorXd margin_low_;
   std::vector<bool> high_lambda_latch_;
   Eigen::VectorXi high_lambda_latch_count_;
 
   // int high_lambda_latch_count_ = 0;
   const int high_lambda_latch_max_ = 10;
-  const double limit_multiplier_ = 1.0;
+  const double limit_multiplier_;
   const int lambda_growing_steps = 10;
 
   double * Activation_height_;
@@ -133,6 +133,12 @@ protected:
   Eigen::VectorXd q_dd;
 
   Eigen::VectorXd lambda;
+
+  Eigen::MatrixXd linear_jacobian_;
+  Eigen::MatrixXd linear_jacobiand_;
+  double me_;
+  double me_d_;
+  Eigen::MatrixXd Mi_;
 
   Eigen::VectorXd me_d;
   Eigen::VectorXd tau_imp_true_force;
