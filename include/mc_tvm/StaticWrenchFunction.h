@@ -11,6 +11,7 @@
 
 #include <tvm/function/abstract/LinearFunction.h>
 
+#include <RBDyn/CoM.h>
 #include <RBDyn/Jacobian.h>
 
 #include <SpaceVecAlg/SpaceVecAlg>
@@ -36,6 +37,15 @@ namespace mc_tvm
  *   constraint of the QP).
  *
  * F is the wrench exerted by the robot at the frame, expressed in the world orientation at the frame origin.
+ *
+ * Compensation (off by default), the static counterpart of TorqueFunction's options. The function becomes
+ *
+ *   f(tau) = J_a^{+T} tau_a - (F_target + [gravity] J_a^{+T} g(q) - [external forces] J_a^{+T} tau_ext)
+ *
+ * i.e. the task-space part of tau = J^T F_target + g(q) - tau_ext; the null-space part of g(q) and tau_ext is left
+ * to the other tasks. Only gravity g(q) = m J_com^T g0 is compensated, not the Coriolis/centrifugal torques that
+ * TorqueFunction's C also contains: the static relation has no velocity terms, and leaving them out keeps the
+ * PD + gravity compensation law built on this function (CartesianImpedanceTask) passive.
  */
 class MC_TVM_DLLAPI StaticWrenchFunction : public tvm::function::abstract::LinearFunction
 {
@@ -86,6 +96,29 @@ public:
   /** Get the frame */
   const mc_rbdyn::RobotFrame & frame() const noexcept { return *frame_; }
 
+  /** Add J_a^{+T} g(q) (gravity only) to the target */
+  void setCompensateGravity(bool compensate) noexcept { compensateGravity_ = compensate; }
+  bool isCompensatingGravity() const noexcept { return compensateGravity_; }
+
+  /** Subtract J_a^{+T} tau_ext (estimated external torques, M qddot + C = tau + tau_ext) from the target */
+  void setCompensateExternalForces(bool compensate) noexcept { compensateExternalForces_ = compensate; }
+  bool isCompensatingExternalForces() const noexcept { return compensateExternalForces_; }
+
+  /** J_a^{+T} g(q), computed at every update whether or not it is compensated */
+  const sva::ForceVecd & gravityWrench() const noexcept { return gravityWrench_; }
+
+  /** J_a^{+T} tau_ext, computed at every update whether or not it is compensated */
+  const sva::ForceVecd & externalWrench() const noexcept { return externalWrench_; }
+
+  /** Wrench enforced by the function: target plus the enabled compensation terms */
+  sva::ForceVecd commandedWrench() const noexcept
+  {
+    sva::ForceVecd w = wrench_;
+    if(compensateGravity_) { w += gravityWrench_; }
+    if(compensateExternalForces_) { w -= externalWrench_; }
+    return w;
+  }
+
   /** Static Jacobian transpose pseudo-inverse J^{+T} (6 x nrDof, zero on the floating-base columns) */
   const Eigen::MatrixXd & staticJacobianTranspose() const noexcept { return staticJacMatTranspose_; }
 
@@ -117,6 +150,14 @@ protected:
   /** True if the objective is the joint torque torque_ */
   bool hasTorqueTarget_ = false;
   Eigen::VectorXd torque_;
+
+  /** Compensation */
+  bool compensateGravity_ = false;
+  bool compensateExternalForces_ = false;
+  rbd::CoMJacobian comJac_;
+  double mass_ = 0.0;
+  sva::ForceVecd gravityWrench_ = sva::ForceVecd::Zero(); // J^{+T} g(q)
+  sva::ForceVecd externalWrench_ = sva::ForceVecd::Zero(); // J^{+T} tau_ext
 };
 
 } // namespace mc_tvm

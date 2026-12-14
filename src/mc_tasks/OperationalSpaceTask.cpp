@@ -2,6 +2,7 @@
 #include <mc_tasks/OperationalSpaceTask.h>
 #include <mc_tvm/WrenchFunction.h>
 
+#include <mc_rbdyn/hat.h>
 #include <mc_rtc/gui/ArrayInput.h>
 #include <mc_rtc/gui/ArrayLabel.h>
 #include <mc_rtc/gui/Checkbox.h>
@@ -10,7 +11,6 @@
 #include <mc_rtc/gui/Transform.h>
 #include <mc_tvm/Robot.h>
 #include <mc_tvm/RobotFrame.h>
-#include <mc_rbdyn/hat.h>
 #include <SpaceVecAlg/EigenTypedef.h>
 #include <SpaceVecAlg/SpaceVecAlg>
 #include "mc_rtc/logging.h"
@@ -22,21 +22,19 @@ namespace mc_tasks
 {
 
 OperationalSpaceTask::OperationalSpaceTask(const mc_solver::QPSolver & solver,
-                                         const mc_rbdyn::RobotFrame & frame,
-                                         double stiffness,
-                                         double weight)
+                                           const mc_rbdyn::RobotFrame & frame,
+                                           double stiffness,
+                                           double weight)
 : WrenchTask(frame, weight), posTarget_(sva::PTransformd::Identity()), velTarget_(sva::MotionVecd::Zero()),
   robots_(solver.robots()), rIndex_(frame.robot().robotIndex()),
   nbFloatingBaseDofs(
       (robots_.robot(rIndex_).mb().nrJoints() > 0 && robots_.robot(rIndex_).mb().joint(0).type() == rbd::Joint::Free)
           ? 6
           : 0),
-  nbActuatedJoints(robots_.robot(rIndex_).mb().nrDof() - nbFloatingBaseDofs),
-  stiffness_(Eigen::Vector6d::Zero()), damping_(Eigen::Vector6d::Zero()), integralGain_(Eigen::Vector6d::Zero()),
-  maxIntegralWrench_(sva::ForceVecd::Zero()), integralWrench_(sva::ForceVecd::Zero()),
-  accelerationFeedforward_(sva::MotionVecd::Zero()), torqueFeedforward_(Eigen::VectorXd::Zero(nbActuatedJoints)),
-  torqueExtForcesCompensation_(Eigen::VectorXd::Zero(robots_.robot(rIndex_).mb().nrDof())),
-  wrenchGravityCompensation_(sva::ForceVecd::Zero()), posError_(sva::MotionVecd::Zero()),
+  nbActuatedJoints(robots_.robot(rIndex_).mb().nrDof() - nbFloatingBaseDofs), stiffness_(Eigen::Vector6d::Zero()),
+  damping_(Eigen::Vector6d::Zero()), integralGain_(Eigen::Vector6d::Zero()), maxIntegralWrench_(sva::ForceVecd::Zero()),
+  integralWrench_(sva::ForceVecd::Zero()), accelerationFeedforward_(sva::MotionVecd::Zero()),
+  torqueFeedforward_(Eigen::VectorXd::Zero(nbActuatedJoints)), posError_(sva::MotionVecd::Zero()),
   velError_(sva::MotionVecd::Zero()), integralError_(sva::MotionVecd::Zero()), wrenchTarget_(sva::ForceVecd::Zero()),
   prevPosTarget_(sva::PTransformd::Identity()), omega_n_(Eigen::Vector6d::Constant(5.0)),
   zeta_(Eigen::Vector6d::Constant(1.0))
@@ -57,10 +55,10 @@ OperationalSpaceTask::OperationalSpaceTask(const mc_solver::QPSolver & solver,
 }
 
 OperationalSpaceTask::OperationalSpaceTask(const mc_solver::QPSolver & solver,
-                                         const std::string & bodyName,
-                                         unsigned int rIndex,
-                                         double stiffness,
-                                         double weight)
+                                           const std::string & bodyName,
+                                           unsigned int rIndex,
+                                           double stiffness,
+                                           double weight)
 : OperationalSpaceTask(solver, solver.robots().robot(rIndex).frame(bodyName), stiffness, weight)
 {
 }
@@ -115,40 +113,13 @@ void OperationalSpaceTask::update(mc_solver::QPSolver & solver)
     wrenchTarget_ += integralWrench_;
   }
 
-  // mu + p
-  computeForceGravityCompensation();
-  if(compensateGravity_) { wrenchTarget_ += wrenchGravityCompensation_; }
-
-  // Joint torque terms (full dof vector, floating-base entries are zero)
+  // Feedforward torque (full dof vector, floating-base entries are zero)
   Eigen::VectorXd torqueComponents = Eigen::VectorXd::Zero(robot.mb().nrDof());
   torqueComponents.tail(nbActuatedJoints) = torqueFeedforward_;
-  torqueExtForcesCompensation_ = robot.tvmRobot().tauExternal();
-  // Dynamics convention (DynamicFunction, mc_external_forces_observer): M qddot + C = tau + tau_ext,
-  // so compensating the external torques means commanding -tau_ext
-  if(compensateExternalForces_) { torqueComponents -= torqueExtForcesCompensation_; }
   wrenchTarget_ += sva::ForceVecd(Eigen::Vector6d(WrenchTask::dynamicJacobianTranspose() * torqueComponents));
 
+  // mu + p and Jbar^T tau_ext are added by the wrench function (WrenchTask compensation options)
   WrenchTask::targetWrench(wrenchTarget_);
-}
-
-void OperationalSpaceTask::computeForceGravityCompensation()
-{
-  const auto & robot = robots_.robot(rIndex_);
-  const Eigen::VectorXd & Cg = robot.tvmRobot().C(); // C(q, qdot) qdot + g(q)
-
-  // Jdot qdot at the frame origin, world orientation (same construction as mc_tvm::RobotFrame):
-  // normal acceleration of the body origin, shifted to the frame: a_f = a_b + alpha x r + omega x (omega x r)
-  rbd::Jacobian jacobian(frame().tvm_frame().rbdJacobian());
-  sva::MotionVecd jdotAlpha = jacobian.normalAcceleration(robot.mb(), robot.mbc());
-  const auto & bodyPos = robot.mbc().bodyPosW[frame().bodyMbcIndex()];
-  const Eigen::Matrix3d h = -mc_rbdyn::hat(bodyPos.rotation().transpose() * frame().X_b_f().translation());
-  const Eigen::Vector3d omega = robot.mbc().bodyVelW[frame().bodyMbcIndex()].angular();
-  jdotAlpha.linear() += h * jdotAlpha.angular() + omega.cross(h * omega);
-
-  // mu + p = Jbar^T C - Lambda Jdot qdot
-  Eigen::Vector6d forceGravityVec =
-      WrenchTask::dynamicJacobianTranspose() * Cg - WrenchTask::cartesianInertia() * jdotAlpha.vector();
-  wrenchGravityCompensation_ = sva::ForceVecd(forceGravityVec);
 }
 
 void OperationalSpaceTask::setTorqueFeedforward(const Eigen::VectorXd & tau_ff)
@@ -216,7 +187,6 @@ void OperationalSpaceTask::addToGUI(mc_rtc::gui::StateBuilder & gui)
   auto isActiveGripperJoint = [&](const std::string & j)
   { return std::find(active_gripper_joints.begin(), active_gripper_joints.end(), j) != active_gripper_joints.end(); };
 
-
   gui.addElement(
       {"Tasks", name_, "Gains"}, mc_rtc::gui::ArrayInput("Stiffness", gainNames, stiffness_),
       mc_rtc::gui::ArrayInput("Damping", gainNames, damping_),
@@ -279,17 +249,6 @@ void OperationalSpaceTask::addToGUI(mc_rtc::gui::StateBuilder & gui)
                      "Constant Max Integral Torque", [this]() { return maxIntegralWrench_.couple()[0]; },
                      [this](const double & w) { setMaxIntegralTorque(w); }));
 
-  gui.addElement(
-      {"Tasks", name_, "Additional Forces"},
-      mc_rtc::gui::Checkbox(
-          "Compensate External Forces", [this]() { return isCompensatingExternalForces(); },
-          [this]() { setCompensateExternalForces(!isCompensatingExternalForces()); }),
-      mc_rtc::gui::Checkbox(
-          "Compensate Gravity (+ Coriolis)", [this]() { return isCompensatingGravity(); },
-          [this]() { setCompensateGravity(!isCompensatingGravity()); }),
-      mc_rtc::gui::ArrayLabel("Torque External Forces", [this]() { return this->torqueExternalForces(); }),
-      mc_rtc::gui::ArrayLabel("Gravity Wrench", [this]() { return this->gravityWrench(); }));
-
   gui.addElement({"Tasks", name_, "Details"}, mc_rtc::gui::ArrayLabel("Position Error", posError_),
                  mc_rtc::gui::ArrayLabel("Velocity Error", velError_));
 
@@ -336,9 +295,6 @@ void OperationalSpaceTask::addToLogger(mc_rtc::Logger & logger)
   logger.addLogEntry(name_ + "_velError", [this]() { return velError_; });
   logger.addLogEntry(name_ + "_deriveVelocityTargetFromPosition",
                      [this]() { return deriveVelocityTargetFromPosition_; });
-  logger.addLogEntry(name_ + "_compensateExternalForces", [this]() { return compensateExternalForces_; });
-  logger.addLogEntry(name_ + "_gravityWrenchCompensation", [this]() { return wrenchGravityCompensation_; });
-  logger.addLogEntry(name_ + "_compensateGravity", [this]() { return compensateGravity_; });
   logger.addLogEntry(name_ + "_integralTermEnabled", [this]() { return integralTermEnabled_; });
   logger.addLogEntry(name_ + "_integralGain", [this]() { return integralGain_; });
   logger.addLogEntry(name_ + "_maxIntegralWrench", [this]() { return maxIntegralWrench_; });

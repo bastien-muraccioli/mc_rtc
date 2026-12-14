@@ -26,6 +26,16 @@ namespace mc_tvm
  * directions near a kinematic singularity. A positive lambda (damping()) caps the eigenvalues of Lambda at
  * 1 / lambda^2, as the damped pseudo-inverse of StaticWrenchFunction. lambda^2 is added to Lambda^{-1}, whose
  * eigenvalues are in 1/kg (translation) and 1/(kg m^2) (rotation).
+ *
+ * Compensation (off by default), the operational space counterpart of TorqueFunction's options. Projecting the joint
+ * dynamics M qddot + C = tau + tau_ext with Jbar^T gives Lambda xddot + mu + p = Jbar^T tau + Jbar^T tau_ext, with
+ * mu + p = Jbar^T C - Lambda Jdot qdot. The function becomes
+ *
+ *   f(tau) = Jbar^T tau - (F_target + [gravity] (mu + p) - [external forces] Jbar^T tau_ext)
+ *
+ * so that, as tau = tau_target + C - tau_ext in TorqueFunction, the frame follows Lambda xddot = F_target: the
+ * gravity option removes gravity and the Coriolis/centrifugal wrench (C includes both, as in TorqueFunction) and the
+ * external forces option cancels the estimated external torques (tau_ext, Robot::tauExternal) seen at the frame.
  */
 class MC_TVM_DLLAPI WrenchFunction : public tvm::function::abstract::LinearFunction
 {
@@ -76,6 +86,29 @@ public:
 
   const Eigen::Matrix6d & cartesianInertia() const { return cartesianInertiaMat_; }
 
+  /** Add mu + p = Jbar^T C - Lambda Jdot qdot (gravity, Coriolis and centrifugal) to the target */
+  void setCompensateGravity(bool compensate) noexcept { compensateGravity_ = compensate; }
+  bool isCompensatingGravity() const noexcept { return compensateGravity_; }
+
+  /** Subtract Jbar^T tau_ext (estimated external torques, M qddot + C = tau + tau_ext) from the target */
+  void setCompensateExternalForces(bool compensate) noexcept { compensateExternalForces_ = compensate; }
+  bool isCompensatingExternalForces() const noexcept { return compensateExternalForces_; }
+
+  /** mu + p = Jbar^T C - Lambda Jdot qdot, computed at every update whether or not it is compensated */
+  const sva::ForceVecd & gravityWrench() const noexcept { return gravityWrench_; }
+
+  /** Jbar^T tau_ext, computed at every update whether or not it is compensated */
+  const sva::ForceVecd & externalWrench() const noexcept { return externalWrench_; }
+
+  /** Wrench enforced by the function: target plus the enabled compensation terms */
+  sva::ForceVecd commandedWrench() const noexcept
+  {
+    sva::ForceVecd w = wrench_;
+    if(compensateGravity_) { w += gravityWrench_; }
+    if(compensateExternalForces_) { w -= externalWrench_; }
+    return w;
+  }
+
   /** Damping lambda added as lambda^2 I to Lambda^{-1} before the inversion (0: exact Lambda) */
   double damping() const noexcept { return damping_; }
   void damping(double lambda) noexcept { damping_ = lambda; }
@@ -106,6 +139,12 @@ protected:
   /** True if the objective is the joint torque torque_ */
   bool hasTorqueTarget_ = false;
   Eigen::VectorXd torque_;
+
+  /** Compensation */
+  bool compensateGravity_ = false;
+  bool compensateExternalForces_ = false;
+  sva::ForceVecd gravityWrench_ = sva::ForceVecd::Zero(); // mu + p
+  sva::ForceVecd externalWrench_ = sva::ForceVecd::Zero(); // Jbar^T tau_ext
 };
 
 } // namespace mc_tvm

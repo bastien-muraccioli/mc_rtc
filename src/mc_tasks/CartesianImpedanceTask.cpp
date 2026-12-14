@@ -19,14 +19,12 @@ namespace mc_tasks
 
 CartesianImpedanceTask::CartesianImpedanceTask(const mc_rbdyn::RobotFrame & frame, double stiffness, double weight)
 : StaticWrenchTask(frame, weight), posTarget_(sva::PTransformd::Identity()), velTarget_(sva::MotionVecd::Zero()),
-  wrenchFeedforward_(sva::ForceVecd::Zero()), posError_(sva::MotionVecd::Zero()),
-  velError_(sva::MotionVecd::Zero()), impedanceWrench_(sva::ForceVecd::Zero()),
-  gravityWrench_(sva::ForceVecd::Zero()), externalWrench_(sva::ForceVecd::Zero()), comJac_(frame.robot().mb()),
-  mass_(0.0), gravityTorque_(Eigen::VectorXd::Zero(frame.robot().mb().nrDof()))
+  wrenchFeedforward_(sva::ForceVecd::Zero()), posError_(sva::MotionVecd::Zero()), velError_(sva::MotionVecd::Zero()),
+  impedanceWrench_(sva::ForceVecd::Zero())
 {
   type_ = "cartesian_impedance";
   name_ = "cartesian_impedance_" + frame.robot().name() + "_" + frame.name();
-  for(const auto & b : frame.robot().mb().bodies()) { mass_ += b.inertia().mass(); }
+  setCompensateGravity(true); // PD + gravity compensation law
   setStiffness(stiffness);
   setDamping(2.0 * std::sqrt(stiffness));
   reset();
@@ -85,18 +83,8 @@ sva::MotionVecd CartesianImpedanceTask::worldVelTarget() const
                          V_r.linear() + V_r.angular().cross(p_rt) + R_r * velTarget_.linear());
 }
 
-void CartesianImpedanceTask::computeGravityTorque()
-{
-  // g(q) = dU/dq with U = m g0^T c(q): g(q) = m J_com^T g0, g0 = mbc.gravity (upward, as used by RBDyn)
-  const auto & robot = frame().robot();
-  const Eigen::MatrixXd & Jcom = comJac_.jacobian(robot.mb(), robot.mbc());
-  gravityTorque_ = mass_ * Jcom.transpose() * robot.mbc().gravity;
-}
-
 void CartesianImpedanceTask::update(mc_solver::QPSolver &)
 {
-  const auto & robot = frame().robot();
-
   // Errors in world orientation at the frame origin: x_d - x and xd_dot - x_dot
   posError_ = sva::transformError(frame().position(), worldPosTarget());
   velError_ = worldVelTarget() - frame().velocity();
@@ -106,19 +94,8 @@ void CartesianImpedanceTask::update(mc_solver::QPSolver &)
                                                     + damping_.cwiseProduct(velError_.vector())))
                      + wrenchFeedforward_;
 
-  // Joint-space terms mapped through J^{+T} (zero on the floating-base columns)
-  const Eigen::MatrixXd JpinvT = staticJacobianTranspose();
-
-  computeGravityTorque();
-  gravityWrench_ = sva::ForceVecd(Eigen::Vector6d(JpinvT * gravityTorque_));
-
-  // Dynamics convention: M qddot + C = tau + tau_ext, so compensating tau_ext means commanding -tau_ext
-  externalWrench_ = sva::ForceVecd(Eigen::Vector6d(JpinvT * robot.tvmRobot().tauExternal()));
-
-  sva::ForceVecd target = impedanceWrench_;
-  if(compensateGravity_) { target += gravityWrench_; }
-  if(compensateExternalForces_) { target -= externalWrench_; }
-  targetWrench(target);
+  // J^{+T} g(q) and J^{+T} tau_ext are added by the static wrench function (StaticWrenchTask compensation options)
+  targetWrench(impedanceWrench_);
 }
 
 void CartesianImpedanceTask::load(mc_solver::QPSolver & solver, const mc_rtc::Configuration & config)
@@ -132,16 +109,15 @@ void CartesianImpedanceTask::load(mc_solver::QPSolver & solver, const mc_rtc::Co
   {
     if(!config.has(key)) { return; }
     if(config(key).size()) { (this->*setVec)(config(key)); }
-    else { (this->*setScalar)(config(key)); }
+    else
+    {
+      (this->*setScalar)(config(key));
+    }
   };
   loadGains("stiffness", &CartesianImpedanceTask::setStiffness, &CartesianImpedanceTask::setStiffness);
-  if(config.has("stiffness") && !config.has("damping"))
-  {
-    setDamping(Eigen::Vector6d(2.0 * stiffness_.cwiseSqrt()));
-  }
+  if(config.has("stiffness") && !config.has("damping")) { setDamping(Eigen::Vector6d(2.0 * stiffness_.cwiseSqrt())); }
   loadGains("damping", &CartesianImpedanceTask::setDamping, &CartesianImpedanceTask::setDamping);
-  if(config.has("compensateGravity")) { setCompensateGravity(config("compensateGravity")); }
-  if(config.has("compensateExternalForces")) { setCompensateExternalForces(config("compensateExternalForces")); }
+  loadCompensation(config);
   if(config.has("target")) { setPosTarget(config("target")); }
   if(config.has("wrenchFeedforward")) { setWrenchFeedforward(config("wrenchFeedforward")); }
 }
@@ -161,25 +137,14 @@ void CartesianImpedanceTask::addToGUI(mc_rtc::gui::StateBuilder & gui)
                        setDamping(2.0 * std::sqrt(k));
                      }));
 
-  gui.addElement({"Tasks", name_, "Compensation"},
-                 mc_rtc::gui::Checkbox(
-                     "Compensate gravity", [this]() { return isCompensatingGravity(); },
-                     [this]() { setCompensateGravity(!isCompensatingGravity()); }),
-                 mc_rtc::gui::Checkbox(
-                     "Compensate external forces", [this]() { return isCompensatingExternalForces(); },
-                     [this]() { setCompensateExternalForces(!isCompensatingExternalForces()); }),
-                 mc_rtc::gui::ArrayLabel("Gravity wrench", [this]() { return gravityWrench_; }),
-                 mc_rtc::gui::ArrayLabel("External wrench", [this]() { return externalWrench_; }));
-
-  gui.addElement({"Tasks", name_, "Target"},
-                 mc_rtc::gui::Transform(
-                     "pos_target", [this]() { return worldPosTarget(); },
-                     [this](const sva::PTransformd & X_0_t)
-                     { posTarget_ = relative_ ? X_0_t * relative_->position().inv() : X_0_t; }),
-                 mc_rtc::gui::Transform("pos", [this]() { return frame().position(); }),
-                 mc_rtc::gui::ArrayInput(
-                     "vel_target", [this]() { return velTarget_; },
-                     [this](const sva::MotionVecd & v) { velTarget_ = v; }));
+  gui.addElement(
+      {"Tasks", name_, "Target"},
+      mc_rtc::gui::Transform(
+          "pos_target", [this]() { return worldPosTarget(); }, [this](const sva::PTransformd & X_0_t)
+          { posTarget_ = relative_ ? X_0_t * relative_->position().inv() : X_0_t; }),
+      mc_rtc::gui::Transform("pos", [this]() { return frame().position(); }),
+      mc_rtc::gui::ArrayInput(
+          "vel_target", [this]() { return velTarget_; }, [this](const sva::MotionVecd & v) { velTarget_ = v; }));
 
   gui.addElement({"Tasks", name_, "Details"}, mc_rtc::gui::ArrayLabel("Position error", [this]() { return posError_; }),
                  mc_rtc::gui::ArrayLabel("Velocity error", [this]() { return velError_; }),
@@ -196,10 +161,6 @@ void CartesianImpedanceTask::addToLogger(mc_rtc::Logger & logger)
   logger.addLogEntry(name_ + "_posError", this, [this]() { return posError_; });
   logger.addLogEntry(name_ + "_velError", this, [this]() { return velError_; });
   logger.addLogEntry(name_ + "_impedanceWrench", this, [this]() { return impedanceWrench_; });
-  logger.addLogEntry(name_ + "_gravityWrench", this, [this]() { return gravityWrench_; });
-  logger.addLogEntry(name_ + "_externalWrench", this, [this]() { return externalWrench_; });
-  logger.addLogEntry(name_ + "_compensateGravity", this, [this]() { return compensateGravity_; });
-  logger.addLogEntry(name_ + "_compensateExternalForces", this, [this]() { return compensateExternalForces_; });
 }
 
 } // namespace mc_tasks
@@ -219,7 +180,10 @@ static auto registered = mc_tasks::MetaTaskLoader::register_load_function(
       {
         t = std::make_shared<mc_tasks::CartesianImpedanceTask>(frame, robot.frame(config("relative")));
       }
-      else { t = std::make_shared<mc_tasks::CartesianImpedanceTask>(frame); }
+      else
+      {
+        t = std::make_shared<mc_tasks::CartesianImpedanceTask>(frame);
+      }
       t->reset();
       t->load(solver, config);
       return t;

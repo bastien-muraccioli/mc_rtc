@@ -92,8 +92,31 @@ public:
   double pinvDamping() const;
   void pinvDamping(double lambda);
 
+  /*! \brief Compensate gravity in the commanded wrench (\f$\mu + p = \bar{J}^T C - \Lambda \dot{J}\dot{q}\f$, gravity +
+   * Coriolis/centrifugal), off by default. The operational space counterpart of TorqueTask::setCompensateGravity. */
+  void setCompensateGravity(bool compensate);
+  bool isCompensatingGravity() const;
+
+  /*! \brief Compensate the estimated external torques in the commanded wrench (\f$\bar{J}^T \tau_{ext}\f$), off by
+   * default. The operational space counterpart of TorqueTask::setCompensateExternalForces (convention M qddot + C = tau
+   * + tau_ext). */
+  void setCompensateExternalForces(bool compensate);
+  bool isCompensatingExternalForces() const;
+
+  /*! \brief \f$\mu + p = \bar{J}^T C - \Lambda \dot{J}\dot{q}\f$, gravity + Coriolis/centrifugal, computed at every
+   * solver update whether or not it is compensated */
+  sva::ForceVecd gravityWrench() const;
+
+  /*! \brief \f$\bar{J}^T \tau_{ext}\f$, computed at every solver update whether or not it is compensated */
+  sva::ForceVecd externalWrench() const;
+
+  /*! \brief Wrench enforced by the task: target plus the enabled compensation terms */
+  sva::ForceVecd commandedWrench() const;
+
 protected:
   mc_rbdyn::ConstRobotFramePtr frame_;
+  /*! \brief Read compensateGravity / compensateExternalForces (for derived tasks with their own load) */
+  void loadCompensation(const mc_rtc::Configuration & config);
   void addToGUI(mc_rtc::gui::StateBuilder & gui) override;
   void addToLogger(mc_rtc::Logger & logger) override;
 };

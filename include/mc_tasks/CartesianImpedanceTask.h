@@ -6,8 +6,6 @@
 
 #include <mc_tasks/StaticWrenchTask.h>
 
-#include <RBDyn/CoM.h>
-
 namespace mc_tasks
 {
 
@@ -20,18 +18,19 @@ namespace mc_tasks
  *     \tau = J^T [K (x_d - x) + D (\dot{x}_d - \dot{x}) + F_{ff}] + g(q) - \tau_{ext}
  *   \f]
  *
- * The task passes \f$F = K e + D \dot{e} + F_{ff} + J^{+T} g(q) - J^{+T} \tau_{ext}\f$ to the StaticWrenchTask, which
- * enforces \f$J^{+T}\tau = F\f$. Only the 6 task-space components of the torque are set: the null-space torque,
- * including the null-space part of \f$g(q)\f$, is left to the other tasks (e.g. a TorqueJointTask posture with
- * gravity compensation and a lower weight).
+ * The task passes \f$F = K e + D \dot{e} + F_{ff}\f$ to the StaticWrenchTask, which enforces
+ * \f$J^{+T}\tau = F + J^{+T} g(q) - J^{+T} \tau_{ext}\f$ with its compensation options (setCompensateGravity, on by
+ * default here, and setCompensateExternalForces). Only the 6 task-space components of the torque are set: the
+ * null-space torque, including the null-space part of \f$g(q)\f$, is left to the other tasks (e.g. a TorqueJointTask
+ * posture with gravity compensation and a lower weight).
  *
  * - The end effector keeps the robot's own inertia \f$\Lambda(q)\f$ (no inertia shaping), so no force sensor is
  *   needed.
  * - With \f$K, D\f$ symmetric positive definite and \f$\dot{x}_d = 0\f$, the closed loop is passive with storage
  *   \f$V = \frac{1}{2}v^T\Lambda v + \frac{1}{2}e^T K e\f$ (Handbook Eq. 7.4). Only gravity is compensated (not
  *   Coriolis), as this argument requires.
- * - \f$\tau_{ext}\f$ follows the dynamics convention \f$M\ddot{q} + C = \tau + \tau_{ext}\f$; its compensation is off by
- *   default, since it removes the compliance to the estimated contacts.
+ * - \f$\tau_{ext}\f$ follows the dynamics convention \f$M\ddot{q} + C = \tau + \tau_{ext}\f$; its compensation is off
+ * by default, since it removes the compliance to the estimated contacts.
  *
  * Gains are physical: K in N/m and Nm/rad, D in Ns/m and Nms/rad, ordered as sva vectors [Rx, Ry, Rz, Tx, Ty, Tz].
  * Errors and wrenches are expressed in world orientation at the frame origin.
@@ -100,19 +99,10 @@ public:
   void setWrenchFeedforward(const sva::ForceVecd & wrench) { wrenchFeedforward_ = wrench; }
   const sva::ForceVecd & wrenchFeedforward() const noexcept { return wrenchFeedforward_; }
 
-  void setCompensateGravity(bool compensate) { compensateGravity_ = compensate; }
-  bool isCompensatingGravity() const noexcept { return compensateGravity_; }
-  void setCompensateExternalForces(bool compensate) { compensateExternalForces_ = compensate; }
-  bool isCompensatingExternalForces() const noexcept { return compensateExternalForces_; }
-
   const sva::MotionVecd & posError() const noexcept { return posError_; }
   const sva::MotionVecd & velError() const noexcept { return velError_; }
   /*! \brief K e + D e_dot + F_ff */
   const sva::ForceVecd & impedanceWrench() const noexcept { return impedanceWrench_; }
-  /*! \brief J^{+T} g(q) */
-  const sva::ForceVecd & gravityWrench() const noexcept { return gravityWrench_; }
-  /*! \brief J^{+T} tau_ext */
-  const sva::ForceVecd & externalWrench() const noexcept { return externalWrench_; }
 
 protected:
   void update(mc_solver::QPSolver & solver) override;
@@ -120,9 +110,6 @@ protected:
   void addToLogger(mc_rtc::Logger & logger) override;
 
 private:
-  /** Gravity torque g(q) = m J_com^T g0 (full dof vector) */
-  void computeGravityTorque();
-
   const mc_rbdyn::Frame * relative_ = nullptr;
 
   Eigen::Vector6d stiffness_;
@@ -132,18 +119,9 @@ private:
   sva::MotionVecd velTarget_;
   sva::ForceVecd wrenchFeedforward_;
 
-  bool compensateGravity_ = true;
-  bool compensateExternalForces_ = false;
-
   sva::MotionVecd posError_;
   sva::MotionVecd velError_;
   sva::ForceVecd impedanceWrench_;
-  sva::ForceVecd gravityWrench_;
-  sva::ForceVecd externalWrench_;
-
-  rbd::CoMJacobian comJac_;
-  double mass_;
-  Eigen::VectorXd gravityTorque_;
 };
 
 using CartesianImpedanceTaskPtr = std::shared_ptr<CartesianImpedanceTask>;

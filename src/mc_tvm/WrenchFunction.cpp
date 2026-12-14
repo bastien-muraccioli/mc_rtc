@@ -41,6 +41,7 @@ WrenchFunction::WrenchFunction(const mc_rbdyn::RobotFrame & frame)
   addInputDependency<WrenchFunction>(Update::B, tvm_frame_, mc_tvm::RobotFrame::Output::NormalAcceleration);
   addInputDependency<WrenchFunction>(Update::B, tvm_robot, Robot::Output::C);
   addInputDependency<WrenchFunction>(Update::B, tvm_robot, Robot::Output::tau);
+  addInputDependency<WrenchFunction>(Update::B, tvm_robot, Robot::Output::ExternalForces);
   addVariable(tvm::dot(tvm_robot.q(), 2), true);
   addVariable(tvm_robot.tau(), true);
   // The function does not depend on qddot: its jacobian block is allocated uninitialized by TVM, set it to zero
@@ -120,7 +121,14 @@ void WrenchFunction::updateJacobian()
 void WrenchFunction::updateb() // Ax + b = 0
 {
   if(hasTorqueTarget_) { wrench_ = sva::ForceVecd(Eigen::Vector6d(dynamicJacMatTranspose_ * torque_)); }
-  b_ = -wrench_.vector();
+
+  // Operational space projection of C and tau_ext (Lambda, Jbar^T and Jdot qdot of this update, frame origin, world
+  // orientation): mu + p = Jbar^T C - Lambda Jdot qdot
+  gravityWrench_ = sva::ForceVecd(Eigen::Vector6d(dynamicJacMatTranspose_ * tvm_robot_.C()
+                                                  - cartesianInertiaMat_ * tvm_frame_.normalAcceleration().vector()));
+  externalWrench_ = sva::ForceVecd(Eigen::Vector6d(dynamicJacMatTranspose_ * tvm_robot_.tauExternal()));
+
+  b_ = -commandedWrench().vector();
 }
 
 } // namespace mc_tvm

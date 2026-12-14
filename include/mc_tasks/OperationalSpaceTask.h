@@ -18,8 +18,8 @@ namespace mc_tasks
  * The task computes the operational space wrench (Handbook of Robotics, Eqs. 7.15 and 26.3)
  *
  *   \f[
- *     F = \Lambda(q)\,[\ddot{x}_{ff} + K_p (x_d - x) + K_d (\dot{x}_d - \dot{x})] + \mu(q,\dot{q}) + p(q)
- *         + F_i + \bar{J}^T (\tau_{ff} - \tau_{ext})
+ *     F = \Lambda(q)\,[\ddot{x}_{ff} + K_p (x_d - x) + K_d (\dot{x}_d - \dot{x})] + F_i + \bar{J}^T \tau_{ff}
+ *         \;[+ \mu(q,\dot{q}) + p(q)]\;[- \bar{J}^T \tau_{ext}]
  *   \f]
  *
  * and passes it to the WrenchTask, which enforces \f$\bar{J}^T \tau = F\f$ with the dynamically consistent inverse
@@ -27,11 +27,11 @@ namespace mc_tasks
  * \f$\ddot{e} + K_d \dot{e} + K_p e = 0\f$ (unit-mass decoupled dynamics); with an external wrench \f$h_e\f$ it is an
  * impedance of inertia \f$\Lambda\f$, damping \f$\Lambda K_d\f$ and stiffness \f$\Lambda K_p\f$.
  *
- * - \f$\mu + p = \bar{J}^T C - \Lambda \dot{J}\dot{q}\f$ (C includes gravity) is added when gravity compensation is
- *   enabled,
+ * - \f$\mu + p = \bar{J}^T C - \Lambda \dot{J}\dot{q}\f$ (C includes gravity) and \f$\bar{J}^T \tau_{ext}\f$
+ *   (estimated external torques, \f$M\ddot{q} + C = \tau + \tau_{ext}\f$) are the compensation terms of
+ *   WrenchTask (setCompensateGravity, setCompensateExternalForces), added by the wrench function at every update,
  * - \f$F_i = \mathrm{sat}(K_i \int (x_d - x)\,dt)\f$ is an optional integral wrench with anti-windup,
- * - \f$\tau_{ff}\f$ (actuated joints) and \f$\tau_{ext}\f$ (estimated external torques, with the dynamics convention
- *   \f$M\ddot{q} + C = \tau + \tau_{ext}\f$) are optional joint torques mapped through \f$\bar{J}^T\f$.
+ * - \f$\tau_{ff}\f$ (actuated joints) is an optional feedforward torque mapped through \f$\bar{J}^T\f$.
  *
  * Near a kinematic singularity \f$\Lambda\f$ goes to infinity in the singular directions, and so do the target wrench
  * and the effective weight of the task there. WrenchTask::pinvDamping() caps \f$\Lambda\f$ with a damped inversion,
@@ -121,14 +121,6 @@ public:
   bool integralTermEnabled() const { return integralTermEnabled_; }
   bool deriveVelocityTargetFromPosition() const { return deriveVelocityTargetFromPosition_; }
 
-  /*! \brief Estimated external torques on the actuated joints */
-  Eigen::VectorXd torqueExternalForces() const { return torqueExtForcesCompensation_.tail(nbActuatedJoints); }
-  const sva::ForceVecd & gravityWrench() const { return wrenchGravityCompensation_; }
-  void setCompensateExternalForces(bool compensate) { compensateExternalForces_ = compensate; }
-  bool isCompensatingExternalForces() const { return compensateExternalForces_; }
-  void setCompensateGravity(bool compensate) { compensateGravity_ = compensate; }
-  bool isCompensatingGravity() const { return compensateGravity_; }
-
   bool useAutoDamping() const { return useAutoDamping_; }
   void setUseAutoDamping(bool use);
   Eigen::Vector6d autoDampingNaturalFrequency() const { return omega_n_; }
@@ -160,13 +152,6 @@ private:
 
   sva::MotionVecd accelerationFeedforward_; // xd_ddot
   Eigen::VectorXd torqueFeedforward_; // tau_ff, actuated joints only
-  /** True if the task is compensating external forces */
-  bool compensateExternalForces_ = false;
-  Eigen::VectorXd torqueExtForcesCompensation_; // tau_ext, full dof vector
-  /** True if the task is compensating gravity */
-  bool compensateGravity_ = false;
-  sva::ForceVecd wrenchGravityCompensation_; // mu + p (Cartesian Coriolis + gravity compensation)
-  void computeForceGravityCompensation();
 
   sva::MotionVecd posError_;
   sva::MotionVecd velError_;

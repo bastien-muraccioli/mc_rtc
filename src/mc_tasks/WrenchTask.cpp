@@ -18,6 +18,8 @@
 #include <mc_rbdyn/hat.h>
 #include <mc_rtc/ConfigurationHelpers.h>
 #include <mc_rtc/deprecated.h>
+#include <mc_rtc/gui/ArrayLabel.h>
+#include <mc_rtc/gui/Checkbox.h>
 #include <mc_rtc/gui/Force.h>
 #include <mc_rtc/gui/NumberInput.h>
 #include <SpaceVecAlg/SpaceVecAlg>
@@ -146,6 +148,7 @@ void WrenchTask::load(mc_solver::QPSolver & solver, const mc_rtc::Configuration 
   MetaTask::load(solver, config);
   if(config.has("weight")) { weight(config("weight")); }
   if(config.has("pinvDamping")) { pinvDamping(config("pinvDamping")); }
+  loadCompensation(config);
 }
 
 double WrenchTask::pinvDamping() const
@@ -154,11 +157,43 @@ double WrenchTask::pinvDamping() const
 void WrenchTask::pinvDamping(double lambda)
 { tvm_error(errorT)->damping(lambda); }
 
+void WrenchTask::setCompensateGravity(bool compensate)
+{ tvm_error(errorT)->setCompensateGravity(compensate); }
+
+bool WrenchTask::isCompensatingGravity() const
+{ return tvm_error(errorT)->isCompensatingGravity(); }
+
+void WrenchTask::setCompensateExternalForces(bool compensate)
+{ tvm_error(errorT)->setCompensateExternalForces(compensate); }
+
+bool WrenchTask::isCompensatingExternalForces() const
+{ return tvm_error(errorT)->isCompensatingExternalForces(); }
+
+sva::ForceVecd WrenchTask::gravityWrench() const
+{ return tvm_error(errorT)->gravityWrench(); }
+
+sva::ForceVecd WrenchTask::externalWrench() const
+{ return tvm_error(errorT)->externalWrench(); }
+
+sva::ForceVecd WrenchTask::commandedWrench() const
+{ return tvm_error(errorT)->commandedWrench(); }
+
+void WrenchTask::loadCompensation(const mc_rtc::Configuration & config)
+{
+  if(config.has("compensateGravity")) { setCompensateGravity(config("compensateGravity")); }
+  if(config.has("compensateExternalForces")) { setCompensateExternalForces(config("compensateExternalForces")); }
+}
+
 void WrenchTask::addToLogger(mc_rtc::Logger & logger)
 {
   logger.addLogEntry(name_ + "_pinvDamping", this, [this]() { return pinvDamping(); });
   logger.addLogEntry(name_ + "_wrench_current", this, [this]() { return currentWrench(); });
   logger.addLogEntry(name_ + "_wrench_target", this, [this]() { return targetWrench(); });
+  logger.addLogEntry(name_ + "_wrench_commanded", this, [this]() { return commandedWrench(); });
+  logger.addLogEntry(name_ + "_gravityWrench", this, [this]() { return gravityWrench(); });
+  logger.addLogEntry(name_ + "_externalWrench", this, [this]() { return externalWrench(); });
+  logger.addLogEntry(name_ + "_compensateGravity", this, [this]() { return isCompensatingGravity(); });
+  logger.addLogEntry(name_ + "_compensateExternalForces", this, [this]() { return isCompensatingExternalForces(); });
   logger.addLogEntry(name_ + "_eval", this, [this]() { return eval(); });
   logger.addLogEntry(name_ + "_speed", this, [this]() { return speed(); });
   logger.addLogEntry(name_ + "_weight", this, [this]() { return weight(); });
@@ -177,7 +212,7 @@ void WrenchTask::addToGUI(mc_rtc::gui::StateBuilder & gui)
   fConf_wrench.force_scale = 0.01;
   gui.addElement({"Tasks", name_, "Wrench"},
                  mc_rtc::gui::Force(
-                     "wrench_target", fConf_wrench_target, [this]() { return this->targetWrench(); },
+                     "wrench_target", fConf_wrench_target, [this]() { return this->commandedWrench(); },
                      [this]() { return this->frame_->position(); }),
                  mc_rtc::gui::Force(
                      "wrench", fConf_wrench, [this]() { return this->currentWrench(); },
@@ -188,6 +223,15 @@ void WrenchTask::addToGUI(mc_rtc::gui::StateBuilder & gui)
           "weight", [this]() { return this->weight(); }, [this](const double & w) { this->weight(w); }),
       mc_rtc::gui::NumberInput(
           "pinvDamping", [this]() { return this->pinvDamping(); }, [this](const double & d) { this->pinvDamping(d); }));
+  gui.addElement({"Tasks", name_, "Compensation"},
+                 mc_rtc::gui::Checkbox(
+                     "Compensate gravity (+ Coriolis)", [this]() { return isCompensatingGravity(); },
+                     [this]() { setCompensateGravity(!isCompensatingGravity()); }),
+                 mc_rtc::gui::Checkbox(
+                     "Compensate external forces", [this]() { return isCompensatingExternalForces(); },
+                     [this]() { setCompensateExternalForces(!isCompensatingExternalForces()); }),
+                 mc_rtc::gui::ArrayLabel("Gravity wrench", [this]() { return gravityWrench(); }),
+                 mc_rtc::gui::ArrayLabel("External wrench", [this]() { return externalWrench(); }));
 }
 
 } // namespace mc_tasks
